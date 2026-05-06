@@ -1,0 +1,10 @@
+{
+  "FolderOrderSettings":[
+    {"name":"Demo","order":2,"path":"folders/Demo.yy",},
+    {"name":"Logludo SDK","order":1,"path":"folders/Logludo SDK.yy",},
+  ],
+  "ResourceOrderSettings":[
+    {"name":"TODO","order":3,"path":"notes/TODO/TODO.yy",},
+    {"name":"scr_logludo_sdk","order":1,"path":"scripts/scr_logludo_sdk/scr_logludo_sdk.yy",},
+  ],
+}
