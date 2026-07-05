@@ -19,10 +19,30 @@ draw_text(30, _btn2_y + 10, "Send Error Event");
 // Button 3: Custom Event
 var _btn3_y = _start_y + 120;
 draw_rectangle(20, _btn3_y, 220, _btn3_y + 40, true);
-draw_text(30, _btn3_y + 10, "Send Custom Event");
+draw_text(30, _btn3_y + 10, "Send Gameplay Event");
+
+// Button 4: Collect Apple (Aggregate)
+var _btn4_y = _start_y + 180;
+draw_rectangle(20, _btn4_y, 220, _btn4_y + 40, true);
+draw_text(30, _btn4_y + 10, "Collect Apple (Agg)");
+
+// Button 5: Use Weapon (Frequency)
+var _btn5_y = _start_y + 240;
+draw_rectangle(20, _btn5_y, 220, _btn5_y + 40, true);
+draw_text(30, _btn5_y + 10, "Use Weapon (Freq)");
+
+// Button 6: Take Damage (Average)
+var _btn6_y = _start_y + 300;
+draw_rectangle(20, _btn6_y, 220, _btn6_y + 40, true);
+draw_text(30, _btn6_y + 10, "Take Damage (Avg)");
+
+// Button 7: End Level (Pop)
+var _btn7_y = _start_y + 360;
+draw_rectangle(20, _btn7_y, 220, _btn7_y + 40, true);
+draw_text(30, _btn7_y + 10, "End Level (Pop)");
 
 // Status Display
-var _status_y = _btn3_y + 80;
+var _status_y = _btn7_y + 80;
 if (variable_global_exists("logludo_sdk")) {
     var _queue_size = array_length(LOGLUDO.event_buffer);
     draw_text(20, _status_y, "1) Packets in Queue: " + string(_queue_size));
@@ -31,10 +51,29 @@ if (variable_global_exists("logludo_sdk")) {
     
     var _time_left = max(0, 60 - floor((current_time - LOGLUDO.last_flush_time) / 1000));
     draw_text(20, _status_y + 60, "4) Auto-Flush Timer: " + string(_time_left) + "s");
+    
+    // Show current aggregate count if exists
+    var _apples = 0;
+    if (variable_struct_exists(LOGLUDO._aggregates, "apples_eaten")) {
+        _apples = LOGLUDO._aggregates.apples_eaten.value;
+    }
+    draw_text(20, _status_y + 80, "5) Apples (sum): " + string(_apples));
+    
+    var _weapons = 0;
+    if (variable_struct_exists(LOGLUDO._aggregates, "weapons_used")) {
+        _weapons = array_length(variable_struct_get_names(LOGLUDO._aggregates.weapons_used.map));
+    }
+    draw_text(20, _status_y + 100, "6) Weapons (freq): " + string(_weapons));
+    
+    var _dmg_count = 0;
+    if (variable_struct_exists(LOGLUDO._aggregates, "damage_taken")) {
+        _dmg_count = LOGLUDO._aggregates.damage_taken.count;
+    }
+    draw_text(20, _status_y + 120, "7) Damage hits (avg): " + string(_dmg_count));
 }
 
 // Button Reset
-var _reset_y = _status_y + 100;
+var _reset_y = _status_y + 160;
 draw_rectangle(20, _reset_y, 220, _reset_y + 40, true);
 draw_text(30, _reset_y + 10, "Reset Local Data");
 

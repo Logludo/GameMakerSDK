@@ -4,22 +4,24 @@ var _my = mouse_y;
 var _start_y = 50;
 var _btn2_y = _start_y + 60;
 var _btn3_y = _start_y + 120;
-var _status_y = _btn3_y + 80;
-var _reset_y = _status_y + 100;
+var _btn4_y = _start_y + 180;
+var _btn5_y = _start_y + 240;
+var _btn6_y = _start_y + 300;
+var _btn7_y = _start_y + 360;
+var _status_y = _btn7_y + 80;
+var _reset_y = _status_y + 160;
 
 if (_mx >= 20 && _mx <= 220) {
     // Button 1
     if (_my >= _start_y && _my <= _start_y + 40) {
-        LOGLUDO.send_event("progression_event", {
-            progression_type: "level",
-            progression_id: "world_1_boss",
+        LOGLUDO.send_action("progression", "world_1_boss", {
             status: "complete",
             score: irandom_range(1000, 5000)
         });
     }
     // Button 2
     else if (_my >= _btn2_y && _my <= _btn2_y + 40) {
-        LOGLUDO.send_event("error_event", {
+        LOGLUDO.send_action("error", "test_warning", {
             severity: "warning",
             message: "This is a test warning.",
             current_scene: room_get_name(room)
@@ -27,9 +29,30 @@ if (_mx >= 20 && _mx <= 220) {
     }
     // Button 3
     else if (_my >= _btn3_y && _my <= _btn3_y + 40) {
-        LOGLUDO.send_event("custom_action", {
-            action_id: "button_clicked",
+        LOGLUDO.send_action("gameplay", "button_clicked", {
             clicked_times: 1
+        });
+    }
+    // Button 4: Collect Apple
+    else if (_my >= _btn4_y && _my <= _btn4_y + 40) {
+        LOGLUDO.aggregate_add("apples_eaten", 1, "sum");
+    }
+    // Button 5: Use Weapon (Freq)
+    else if (_my >= _btn5_y && _my <= _btn5_y + 40) {
+        var _weapon = choose("shotgun", "pistol", "sniper", "rocket", "sword");
+        LOGLUDO.aggregate_add("weapons_used", _weapon, "frequency");
+    }
+    // Button 6: Take Damage (Avg)
+    else if (_my >= _btn6_y && _my <= _btn6_y + 40) {
+        var _dmg = irandom_range(5, 50);
+        LOGLUDO.aggregate_add("damage_taken", _dmg, "average");
+    }
+    // Button 7: End Level
+    else if (_my >= _btn7_y && _my <= _btn7_y + 40) {
+        LOGLUDO.send_action("progression", "level_end", {
+            apples_collected: LOGLUDO.aggregate_pop("apples_eaten"),
+            favorite_weapons: LOGLUDO.aggregate_pop("weapons_used"),
+            average_damage_per_hit: LOGLUDO.aggregate_pop("damage_taken")
         });
     }
     // Reset Data

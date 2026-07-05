@@ -8,7 +8,7 @@
 
 	global.logludo_settings = {
 		api_url: "https://api.logludo.com/v0",
-		game_ID: "8305a3ba-2ca9-4d2b-8cba-af3d37f54fe3" // __LOGLUDO_INJECT_GAME_ID_HERE__
+		game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__"
 	};
 
 	LOGLUDO = {
@@ -30,6 +30,70 @@
 		events_this_second: 0,
 		last_event_second: 0,
 		last_flush_time: 0,
+		
+		_aggregates: {},
+		
+		aggregate_add: function(_name, _value, _type = "sum") {
+			if (!variable_struct_exists(_aggregates, _name)) {
+				var _init_struct = { type: _type };
+				if (_type == "sum") _init_struct.value = 0;
+				else if (_type == "average") { _init_struct.sum = 0; _init_struct.count = 0; }
+				else if (_type == "frequency") _init_struct.map = {};
+				variable_struct_set(_aggregates, _name, _init_struct);
+			}
+			
+			var _agg = variable_struct_get(_aggregates, _name);
+			if (_agg.type == "sum") {
+				_agg.value += _value;
+			} else if (_agg.type == "average") {
+				_agg.sum += _value;
+				_agg.count += 1;
+			} else if (_agg.type == "frequency") {
+				var _str_val = string(_value);
+				if (!variable_struct_exists(_agg.map, _str_val)) {
+					variable_struct_set(_agg.map, _str_val, 0);
+				}
+				variable_struct_set(_agg.map, _str_val, variable_struct_get(_agg.map, _str_val) + 1);
+			}
+		},
+		
+		aggregate_pop: function(_name) {
+			if (!variable_struct_exists(_aggregates, _name)) return undefined;
+			
+			var _agg = variable_struct_get(_aggregates, _name);
+			var _result = undefined;
+			
+			if (_agg.type == "sum") {
+				_result = _agg.value;
+			} else if (_agg.type == "average") {
+				_result = (_agg.count > 0) ? (_agg.sum / _agg.count) : 0;
+			} else if (_agg.type == "frequency") {
+				// Sort and get top 10
+				var _keys = variable_struct_get_names(_agg.map);
+				var _arr = [];
+				for(var i = 0; i < array_length(_keys); i++) {
+					var _k = _keys[i];
+					array_push(_arr, { item: _k, count: variable_struct_get(_agg.map, _k) });
+				}
+				
+				var _len = array_length(_arr);
+				for (var i = 0; i < _len - 1; i++) {
+					for (var j = 0; j < _len - i - 1; j++) {
+						if (_arr[j].count < _arr[j + 1].count) {
+							var _temp = _arr[j];
+							_arr[j] = _arr[j + 1];
+							_arr[j + 1] = _temp;
+						}
+					}
+				}
+				
+				if (array_length(_arr) > 10) array_resize(_arr, 10);
+				_result = _arr;
+			}
+			
+			variable_struct_remove(_aggregates, _name);
+			return _result;
+		},
 	
 		init: function() {
 			// Generate a fresh session ID using Unix Time and Microseconds so it's ALWAYS unique
