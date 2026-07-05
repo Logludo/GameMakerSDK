@@ -1,0 +1,20 @@
+/// @desc Verify API Response
+
+var _id = async_load[? "id"];
+
+// Only react if this is our active batch request
+if (_id == LOGLUDO.request_id) {
+	var _status = async_load[? "http_status"];
+	
+	if (_status >= 200 && _status < 300) {
+		show_debug_message(">> LOGLUDO: Batch Accepted by Tinybird/CF! (" + string(_status) + ")");
+		LOGLUDO.clear_pending(); // It worked! Delete from offline storage
+	} else {
+		var _err = async_load[? "result"];
+		show_debug_message(">> LOGLUDO ERROR: " + string(_status) + " - " + string(_err));
+		
+		// The API rejected it, or we lost connection. 
+		// Free the request lock so it can try again next time an event is added.
+		LOGLUDO.request_id = -1; 
+	}
+}

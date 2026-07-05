@@ -3,8 +3,8 @@
   "%Name":"TODO",
   "name":"TODO",
   "parent":{
-    "name":"Logludo SDK",
-    "path":"Logludo SDK.yyp",
+    "name":"Demo",
+    "path":"folders/Demo.yy",
   },
   "resourceType":"GMNotes",
   "resourceVersion":"2.0",

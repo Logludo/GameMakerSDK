@@ -1,12 +1,12 @@
 {
   "$GMScript":"v1",
-  "%Name":"scr_logludo_sdk",
+  "%Name":"scr_LOGLUDO",
   "isCompatibility":false,
   "isDnD":false,
-  "name":"scr_logludo_sdk",
+  "name":"scr_LOGLUDO",
   "parent":{
     "name":"Logludo SDK",
-    "path":"folders/Logludo SDK.yy",
+    "path":"Logludo SDK.yyp",
   },
   "resourceType":"GMScript",
   "resourceVersion":"2.0",
