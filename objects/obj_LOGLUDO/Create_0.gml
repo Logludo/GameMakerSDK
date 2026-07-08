@@ -23,6 +23,7 @@ LOGLUDO.init(); // Load offline events & prepare identity tracks!
 current_tracked_room = room;
 room_timer = 0;
 room_ping_sent = false;
+captured_rooms = {};
 
 // Check if a goober crashed the game last time
 if (file_exists("logludo_crash.json")) {

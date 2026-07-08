@@ -17,4 +17,14 @@ if (_id == LOGLUDO.request_id) {
 		// Free the request lock so it can try again next time an event is added.
 		LOGLUDO.request_id = -1; 
 	}
+} else if (_id == LOGLUDO.capture_request_id) {
+	var _status = async_load[? "http_status"];
+	
+	if (_status >= 200 && _status < 300) {
+		show_debug_message(">> LOGLUDO: LEVEL CAPTURE RECEIVED! (" + string(_status) + ")");
+	} else {
+		var _err = async_load[? "result"];
+		show_debug_message(">> LOGLUDO ERROR (Capture): " + string(_status) + " - " + string(_err));
+	}
+	LOGLUDO.capture_request_id = -1;
 }

@@ -70,4 +70,9 @@ if (_mx >= 20 && _mx <= 220) {
             show_message("Local data reset! Restart the game for changes to fully apply.");
         }
     }
+} else {
+    // Clicked somewhere else on the screen, start drag!
+    is_dragging = true;
+    drag_start_x = _mx;
+    drag_start_y = _my;
 }

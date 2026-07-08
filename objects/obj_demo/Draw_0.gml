@@ -96,3 +96,11 @@ if (variable_global_exists("logludo_sdk")) {
         draw_text(_stream_x + 10, _py + 5, string(_name));
     }
 }
+
+// Draw dragging line
+if (is_dragging) {
+    draw_set_color(c_fuchsia);
+    draw_line_width(drag_start_x, drag_start_y, mouse_x, mouse_y, 2);
+    draw_circle(drag_start_x, drag_start_y, 4, false);
+    draw_set_color(c_white);
+}

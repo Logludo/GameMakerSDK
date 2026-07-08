@@ -8,7 +8,7 @@
 
 	global.logludo_settings = {
 		api_url: "https://api.logludo.com/v0",
-		game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__"
+		game_ID: "d3c49072-1335-408c-872e-516144189b95" // __LOGLUDO_INJECT_GAME_ID_HERE__
 	};
 
 	LOGLUDO = {
@@ -26,6 +26,7 @@
 		pending_batch: [],    
 		batch_limit: 10,      
 		request_id: -1,       
+		capture_request_id: -1,
 		
 		events_this_second: 0,
 		last_event_second: 0,
@@ -293,6 +294,25 @@
 			request_id = -1;
 			save_offline(); 
 			if (array_length(event_buffer) >= batch_limit) flush_events();
+		},
+
+		send_room_capture: function(_room_name, _base64_data) {
+			var _payload = {
+				game_id: global.logludo_settings.game_ID,
+				game_version: GM_version,
+				room_name: _room_name,
+				image_base64: _base64_data
+			};
+			
+			var _json = json_stringify(_payload);
+			var _headers = ds_map_create();
+			ds_map_add(_headers, "Content-Type", "application/json");
+			
+			show_debug_message(">> LEVEL CAPTURE SENT");
+			
+			// Track the capture request
+			capture_request_id = http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			ds_map_destroy(_headers);
 		}
 	};
 
