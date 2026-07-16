@@ -12,6 +12,7 @@ if (_id == LOGLUDO.request_id) {
 	} else {
 		var _err = async_load[? "result"];
 		show_debug_message(">> LOGLUDO ERROR: " + string(_status) + " - " + string(_err));
+		show_debug_message(">> LOGLUDO: Retrying sending batch later...");
 		
 		// The API rejected it, or we lost connection. 
 		// Free the request lock so it can try again next time an event is added.

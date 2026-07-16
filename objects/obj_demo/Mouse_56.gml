@@ -9,6 +9,7 @@ if (is_dragging) {
         LOGLUDO.send_action("progression", "spatial_click", {
             x: drag_start_x,
             y: drag_start_y,
+            track_id: id,
             scenelytics: {
                 type: "point",
                 pointType: "x",
@@ -22,6 +23,7 @@ if (is_dragging) {
             y: drag_start_y,
             endX: _mx,
             endY: _my,
+            track_id: id,
             scenelytics: {
                 type: "arrow",
                 color: "purple"

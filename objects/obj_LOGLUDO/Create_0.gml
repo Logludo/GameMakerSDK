@@ -25,6 +25,21 @@ room_timer = 0;
 room_ping_sent = false;
 captured_rooms = {};
 
+// Full Room Capture State
+capture_state = 0;
+capture_room_name = "";
+capture_surface = -1;
+capture_tx = 0;
+capture_ty = 0;
+capture_cols = 0;
+capture_rows = 0;
+capture_tile_size = 3000;
+
+// Auto-Capture Sequence State
+auto_capture_mode = false;
+auto_capture_original_room = -1;
+auto_capture_timer = 0;
+
 // Check if a goober crashed the game last time
 if (file_exists("logludo_crash.json")) {
 	var _f = file_text_open_read("logludo_crash.json");

@@ -1,11 +1,15 @@
 {
   "FolderOrderSettings":[
     {"name":"Demo","order":2,"path":"folders/Demo.yy",},
+    {"name":"Rooms","order":8,"path":"folders/Demo/Rooms.yy",},
   ],
   "ResourceOrderSettings":[
     {"name":"TODO","order":2,"path":"notes/TODO/TODO.yy",},
     {"name":"obj_LOGLUDO","order":4,"path":"objects/obj_LOGLUDO/obj_LOGLUDO.yy",},
-    {"name":"Room1","order":1,"path":"rooms/Room1/Room1.yy",},
+    {"name":"rm_DEMO_default","order":1,"path":"rooms/rm_DEMO_default/rm_DEMO_default.yy",},
+    {"name":"rm_DEMO_tall","order":2,"path":"rooms/rm_DEMO_tall/rm_DEMO_tall.yy",},
+    {"name":"rm_DEMO_wide","order":3,"path":"rooms/rm_DEMO_wide/rm_DEMO_wide.yy",},
     {"name":"scr_LOGLUDO","order":5,"path":"scripts/scr_LOGLUDO/scr_LOGLUDO.yy",},
+    {"name":"spr_DEMO_bg","order":4,"path":"sprites/spr_DEMO_bg/spr_DEMO_bg.yy",},
   ],
 }

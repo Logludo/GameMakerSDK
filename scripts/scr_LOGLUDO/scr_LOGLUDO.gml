@@ -8,7 +8,7 @@
 
 	global.logludo_settings = {
 		api_url: "https://api.logludo.com/v0",
-		game_ID: "d3c49072-1335-408c-872e-516144189b95" // __LOGLUDO_INJECT_GAME_ID_HERE__
+		game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__"
 	};
 
 	LOGLUDO = {
@@ -31,6 +31,16 @@
 		events_this_second: 0,
 		last_event_second: 0,
 		last_flush_time: 0,
+		
+		tracked_paths: {},
+		
+		track_path: function(_inst, _max_length = 60) {
+			variable_struct_set(tracked_paths, string(_inst), { inst: _inst, path: [], max_len: _max_length });
+		},
+		
+		stop_tracking_path: function(_inst) {
+			variable_struct_remove(tracked_paths, string(_inst));
+		},
 		
 		_aggregates: {},
 		
@@ -227,6 +237,90 @@
 			}
 
 			if (!is_struct(_payload)) _payload = {};
+			
+			// --- AUTO-POPULATE SPATIAL DATA FROM TRACK_ID ---
+			var _track_to_extract = undefined;
+			if (variable_struct_exists(_payload, "track_id")) {
+				_track_to_extract = variable_struct_get(_payload, "track_id");
+			} else if (variable_struct_exists(_payload, "scenelytics")) {
+				var _scene_obj = variable_struct_get(_payload, "scenelytics");
+				if (is_struct(_scene_obj) && variable_struct_exists(_scene_obj, "track_id")) {
+					_track_to_extract = variable_struct_get(_scene_obj, "track_id");
+				}
+			}
+			
+			// ALWAYS ENSURE SCENELYTICS CAPTURES SPATIAL DATA
+			if (variable_struct_exists(_payload, "x") || variable_struct_exists(_payload, "y") || variable_struct_exists(_payload, "endX") || variable_struct_exists(_payload, "endY") || (!is_undefined(_track_to_extract) && instance_exists(_track_to_extract))) {
+				if (!variable_struct_exists(_payload, "scenelytics")) {
+					variable_struct_set(_payload, "scenelytics", {});
+				}
+			}
+			
+			if (variable_struct_exists(_payload, "scenelytics")) {
+				var _scene = variable_struct_get(_payload, "scenelytics");
+				
+				// Move root coords to scenelytics for backward compatibility
+				if (variable_struct_exists(_payload, "x")) { variable_struct_set(_scene, "x", _payload.x); variable_struct_remove(_payload, "x"); }
+				if (variable_struct_exists(_payload, "y")) { variable_struct_set(_scene, "y", _payload.y); variable_struct_remove(_payload, "y"); }
+				if (variable_struct_exists(_payload, "endX")) { variable_struct_set(_scene, "endX", _payload.endX); variable_struct_remove(_payload, "endX"); }
+				if (variable_struct_exists(_payload, "endY")) { variable_struct_set(_scene, "endY", _payload.endY); variable_struct_remove(_payload, "endY"); }
+				
+				// Auto-populate from track_id
+				if (!is_undefined(_track_to_extract) && instance_exists(_track_to_extract)) {
+					if (!variable_struct_exists(_scene, "x")) variable_struct_set(_scene, "x", _track_to_extract.x);
+					if (!variable_struct_exists(_scene, "y")) variable_struct_set(_scene, "y", _track_to_extract.y);
+				}
+				
+				// --- SPATIAL ANCHOR OFFSET & ROUNDING ---
+				if (instance_exists(obj_LOGLUDO)) {
+					var _ax = obj_LOGLUDO.x;
+					var _ay = obj_LOGLUDO.y;
+					if (variable_struct_exists(_scene, "x")) _scene.x -= _ax;
+					if (variable_struct_exists(_scene, "y")) _scene.y -= _ay;
+					if (variable_struct_exists(_scene, "endX")) _scene.endX -= _ax;
+					if (variable_struct_exists(_scene, "endY")) _scene.endY -= _ay;
+				}
+				
+				// Round coordinates to 2 decimal places to reduce payload weight
+				if (variable_struct_exists(_scene, "x")) _scene.x = round(_scene.x * 100) / 100;
+				if (variable_struct_exists(_scene, "y")) _scene.y = round(_scene.y * 100) / 100;
+				if (variable_struct_exists(_scene, "endX")) _scene.endX = round(_scene.endX * 100) / 100;
+				if (variable_struct_exists(_scene, "endY")) _scene.endY = round(_scene.endY * 100) / 100;
+			}
+			
+			// --- SCENELYTICS AUTO-ROOM ---
+			if (variable_struct_exists(_payload, "scenelytics")) {
+				if (!variable_struct_exists(_payload, "room_name")) {
+					variable_struct_set(_payload, "room_name", room_exists(room) ? room_get_name(room) : "unknown");
+				}
+				
+				var _track_id = undefined;
+				if (variable_struct_exists(_payload, "track_id")) {
+					_track_id = variable_struct_get(_payload, "track_id");
+				} else {
+					var _scene = variable_struct_get(_payload, "scenelytics");
+					if (is_struct(_scene) && variable_struct_exists(_scene, "track_id")) {
+						_track_id = variable_struct_get(_scene, "track_id");
+					}
+				}
+				
+				if (!is_undefined(_track_id)) {
+					var _inst_str = string(_track_id);
+					if (variable_struct_exists(tracked_paths, _inst_str)) {
+						var _tracker = variable_struct_get(tracked_paths, _inst_str);
+						
+						// Clone the array so it captures the path AT THIS EXACT MOMENT,
+						// instead of continuing to mutate before the network batch flushes!
+						var _path_copy = [];
+						array_copy(_path_copy, 0, _tracker.path, 0, array_length(_tracker.path));
+						
+						// Add the path to scenelytics object
+						var _scene = variable_struct_get(_payload, "scenelytics");
+						variable_struct_set(_scene, "recent_path", _path_copy);
+					}
+				}
+			}
+			
 			var _bt = (GM_build_type == "run") ? "test" : "build";
 			variable_struct_set(_payload, "build_type", _bt);
 
@@ -262,8 +356,12 @@
 			var _is_dev_handshake = (_name == "session_start" && GM_build_type == "run");
 		
 			// If it's a dev session_start, OR we hit the normal batch limit, flush events!
-			if ((_is_dev_handshake || array_length(event_buffer) >= batch_limit) && request_id == -1) {
-				flush_events();
+			if (_is_dev_handshake || array_length(event_buffer) >= batch_limit) {
+				if (request_id == -1) {
+					flush_events();
+				} else if (array_length(event_buffer) % batch_limit == 0) {
+					show_debug_message(">> LOGLUDO: Still sending... buffering.");
+				}
 			}
 		},
 	
@@ -312,6 +410,50 @@
 			
 			// Track the capture request
 			capture_request_id = http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			ds_map_destroy(_headers);
+		},
+
+		send_room_capture_tile: function(_room_name, _base64_data, _tx, _ty) {
+			var _payload = {
+				game_id: global.logludo_settings.game_ID,
+				game_version: GM_version,
+				room_name: _room_name,
+				image_base64: _base64_data,
+				tile_x: _tx,
+				tile_y: _ty
+			};
+			
+			var _json = json_stringify(_payload);
+			var _headers = ds_map_create();
+			ds_map_add(_headers, "Content-Type", "application/json");
+			
+			show_debug_message(">> LOGLUDO: Sent Tile (" + string(_tx) + ", " + string(_ty) + ")");
+			
+			http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			ds_map_destroy(_headers);
+		},
+
+		send_room_manifest: function(_room_name, _width, _height, _tileSize, _cols, _rows) {
+			var _payload = {
+				game_id: global.logludo_settings.game_ID,
+				game_version: GM_version,
+				room_name: _room_name,
+				manifest: {
+					width: _width,
+					height: _height,
+					tileSize: _tileSize,
+					columns: _cols,
+					rows: _rows
+				}
+			};
+			
+			var _json = json_stringify(_payload);
+			var _headers = ds_map_create();
+			ds_map_add(_headers, "Content-Type", "application/json");
+			
+			show_debug_message(">> LOGLUDO: Sent Room Manifest!");
+			
+			http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
 			ds_map_destroy(_headers);
 		}
 	};
