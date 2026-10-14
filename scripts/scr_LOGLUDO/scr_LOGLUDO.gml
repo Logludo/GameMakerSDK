@@ -8,7 +8,7 @@
 
 	global.logludo_settings = {
 		api_url: "https://api.logludo.com/v0",
-		game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__"
+		game_ID: "9d3135a3-09a8-4bef-a855-41e5e677a8e4" // __LOGLUDO_INJECT_GAME_ID_HERE__
 	};
 
 	LOGLUDO = {
