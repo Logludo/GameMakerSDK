@@ -1,0 +1,21 @@
+name: Trigger Autolytics Cloudflare Build
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/**'
+      - 'objects/**'
+
+jobs:
+  trigger-autolytics-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Cloudflare Deploy Hook
+        if: env.DEPLOY_HOOK != ''
+        env:
+          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_AUTOLYTICS_DEPLOY_HOOK }}
+        run: |
+          echo "Pinging Cloudflare Autolytics Deploy Hook..."
+          curl -X POST "$DEPLOY_HOOK"
