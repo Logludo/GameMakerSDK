@@ -258,10 +258,25 @@
 		},
 
 		// Helper function for the recommended Category + Action schema
-		send_action: function(_category, _action, _payload) {
+		send_action: function(_category, _action, _payload = {}) {
 			if (!is_struct(_payload)) _payload = {};
 			variable_struct_set(_payload, "action", _action);
 			send_event(_category, _payload);
+		},
+
+		// Funnel Step Telemetry: Records when a player advances to a specific funnel stage
+		funnel_step: function(_step_name, _payload = {}) {
+			if (!is_struct(_payload)) _payload = {};
+			variable_struct_set(_payload, "step_name", _step_name);
+			send_action("progression", "funnel_step", _payload);
+		},
+
+		// Dropoff Telemetry: Records when and why a player drops off or abandons a funnel stage
+		funnel_dropoff: function(_step_name, _reason = "abandoned", _payload = {}) {
+			if (!is_struct(_payload)) _payload = {};
+			variable_struct_set(_payload, "step_name", _step_name);
+			variable_struct_set(_payload, "dropoff_reason", _reason);
+			send_action("progression", "dropoff", _payload);
 		},
 
 		// The main function to fire off events
