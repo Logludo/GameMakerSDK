@@ -27,12 +27,21 @@
 		batch_limit: 10,      
 		request_id: -1,       
 		capture_request_id: -1,
+		capture_active_requests: 0,
+		capture_request_ids: {},
 		
 		events_this_second: 0,
 		last_event_second: 0,
 		last_flush_time: 0,
 		
 		tracked_paths: {},
+		
+		scenelytics_dev: {
+			game_id: "",
+			last_capture_time: 0,
+			dont_remind_until: 0,
+			captured_rooms: []
+		},
 		
 		track_path: function(_inst, _max_length = 60) {
 			variable_struct_set(tracked_paths, string(_inst), { inst: _inst, path: [], max_len: _max_length });
@@ -201,6 +210,45 @@
 			var _df = file_text_open_write("logludo_device.json");
 			file_text_write_string(_df, json_stringify(_device_data));
 			file_text_close(_df);
+			
+			// --- 3. Handle Dev SceneLytics Tracking ---
+			if (GM_build_type == "run") {
+				load_scenelytics_dev();
+			}
+		},
+	
+		load_scenelytics_dev: function() {
+			if (file_exists("logludo_scenelytics_dev.json")) {
+				var _f = file_text_open_read("logludo_scenelytics_dev.json");
+				var _str = "";
+				while (!file_text_eof(_f)) { _str += file_text_read_string(_f); file_text_readln(_f); }
+				file_text_close(_f);
+				
+				try {
+					var _data = json_parse(_str);
+					if (is_struct(_data)) {
+						if (variable_struct_exists(_data, "game_id") && _data.game_id == global.logludo_settings.game_ID) {
+							if (variable_struct_exists(_data, "last_capture_time")) scenelytics_dev.last_capture_time = _data.last_capture_time;
+							if (variable_struct_exists(_data, "dont_remind_until")) scenelytics_dev.dont_remind_until = _data.dont_remind_until;
+							if (variable_struct_exists(_data, "captured_rooms") && is_array(_data.captured_rooms)) scenelytics_dev.captured_rooms = _data.captured_rooms;
+							scenelytics_dev.game_id = _data.game_id;
+							return;
+						}
+					}
+				} catch(e) {}
+			}
+			
+			scenelytics_dev.game_id = global.logludo_settings.game_ID;
+			scenelytics_dev.last_capture_time = 0;
+			scenelytics_dev.dont_remind_until = 0;
+			scenelytics_dev.captured_rooms = [];
+		},
+		
+		save_scenelytics_dev: function() {
+			scenelytics_dev.game_id = global.logludo_settings.game_ID;
+			var _f = file_text_open_write("logludo_scenelytics_dev.json");
+			file_text_write_string(_f, json_stringify(scenelytics_dev));
+			file_text_close(_f);
 		},
 	
 		save_offline: function() {
@@ -429,7 +477,9 @@
 			
 			show_debug_message(">> LOGLUDO: Sent Tile (" + string(_tx) + ", " + string(_ty) + ")");
 			
-			http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			var _req = http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			capture_active_requests++;
+			variable_struct_set(capture_request_ids, string(_req), true);
 			ds_map_destroy(_headers);
 		},
 
@@ -453,7 +503,9 @@
 			
 			show_debug_message(">> LOGLUDO: Sent Room Manifest!");
 			
-			http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			var _req = http_request(global.logludo_settings.api_url + "/capture", "POST", _headers, _json);
+			capture_active_requests++;
+			variable_struct_set(capture_request_ids, string(_req), true);
 			ds_map_destroy(_headers);
 		}
 	};

@@ -23,7 +23,6 @@ LOGLUDO.init(); // Load offline events & prepare identity tracks!
 current_tracked_room = room;
 room_timer = 0;
 room_ping_sent = false;
-captured_rooms = {};
 
 // Full Room Capture State
 capture_state = 0;
@@ -34,11 +33,17 @@ capture_ty = 0;
 capture_cols = 0;
 capture_rows = 0;
 capture_tile_size = 3000;
+capture_prev_view_enabled = false;
+capture_prev_view_visible_0 = false;
+capture_prev_view_visible_7 = false;
 
 // Auto-Capture Sequence State
 auto_capture_mode = false;
 auto_capture_original_room = -1;
 auto_capture_timer = 0;
+auto_capture_prompt_checked = false;
+auto_capture_restart_pending = false;
+auto_capture_restart_timer = 0;
 
 // Check if a goober crashed the game last time
 if (file_exists("logludo_crash.json")) {

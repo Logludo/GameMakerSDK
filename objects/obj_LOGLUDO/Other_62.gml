@@ -18,7 +18,7 @@ if (_id == LOGLUDO.request_id) {
 		// Free the request lock so it can try again next time an event is added.
 		LOGLUDO.request_id = -1; 
 	}
-} else if (_id == LOGLUDO.capture_request_id) {
+} else if (_id == LOGLUDO.capture_request_id || variable_struct_exists(LOGLUDO.capture_request_ids, string(_id))) {
 	var _status = async_load[? "http_status"];
 	
 	if (_status >= 200 && _status < 300) {
@@ -27,5 +27,12 @@ if (_id == LOGLUDO.request_id) {
 		var _err = async_load[? "result"];
 		show_debug_message(">> LOGLUDO ERROR (Capture): " + string(_status) + " - " + string(_err));
 	}
-	LOGLUDO.capture_request_id = -1;
+	
+	if (variable_struct_exists(LOGLUDO.capture_request_ids, string(_id))) {
+		variable_struct_remove(LOGLUDO.capture_request_ids, string(_id));
+		LOGLUDO.capture_active_requests = max(0, LOGLUDO.capture_active_requests - 1);
+	}
+	if (_id == LOGLUDO.capture_request_id) {
+		LOGLUDO.capture_request_id = -1;
+	}
 }
