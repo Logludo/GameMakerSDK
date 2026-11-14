@@ -23,7 +23,6 @@ LOGLUDO.init(); // Load offline events & prepare identity tracks!
 current_tracked_room = room;
 room_timer = 0;
 room_ping_sent = false;
-room_capture_checked = false;
 
 // Full Room Capture State
 capture_state = 0;

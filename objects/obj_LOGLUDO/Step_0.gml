@@ -1,15 +1,17 @@
-/// @desc Room Performance Pings & Dev Auto-Capture
+/// @desc Room Performance Pings & SceneLytics Hotkeys (F9 / F10)
 
-// --- Auto-Capture Prompt & Sequence (DEV ONLY) ---
+// --- SceneLytics Manual Captures (DEV ONLY) ---
 if (GM_build_type == "run") {
-	// Manual trigger: typing "recapture" (resets captured list and captures all rooms)
-	if (string_pos("recapture", string_lower(keyboard_string)) != 0) {
+	// F10: Full Game Capture (Walks through all rooms sequentially)
+	if (keyboard_check_pressed(vk_f10) || string_pos("recapture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
 		LOGLUDO.scenelytics_dev.captured_rooms = [];
 		LOGLUDO.scenelytics_dev.last_capture_time = 0;
 		LOGLUDO.save_scenelytics_dev();
-		show_debug_message(">> LOGLUDO: Cleared captured rooms! Starting fresh SceneLytics capture...");
-		if (!auto_capture_mode && !auto_capture_restart_pending) {
+		show_debug_message(">> --------------------------------------------------");
+		show_debug_message(">> LOGLUDO: F10 pressed - Starting full game SceneLytics capture...");
+		show_debug_message(">> --------------------------------------------------");
+		if (!auto_capture_mode && !auto_capture_restart_pending && capture_state == 0) {
 			auto_capture_mode = true;
 			auto_capture_original_room = room;
 			auto_capture_timer = 0;
@@ -18,19 +20,28 @@ if (GM_build_type == "run") {
 		}
 	}
 
-	// Manual trigger: typing "capture"
-	if (string_pos("capture", string_lower(keyboard_string)) != 0) {
+	// F9: Single Room Capture (Captures the current active room)
+	if (keyboard_check_pressed(vk_f9) || string_pos("capture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
-		if (!auto_capture_mode && !auto_capture_restart_pending) {
-			auto_capture_mode = true;
-			auto_capture_original_room = room;
-			auto_capture_timer = 0;
-			room_goto(room_first);
-			exit;
+		if (capture_state == 0) {
+			var _rname = room_get_name(room);
+			show_debug_message(">> --------------------------------------------------");
+			show_debug_message(">> LOGLUDO: F9 pressed - Capturing SceneLytics for room: " + _rname);
+			show_debug_message(">> --------------------------------------------------");
+			capture_room_name = _rname;
+			capture_tile_size = 3000;
+			capture_cols = ceil(room_width / capture_tile_size);
+			capture_rows = ceil(room_height / capture_tile_size);
+			capture_tx = 0;
+			capture_ty = 0;
+			capture_prev_view_enabled = view_enabled;
+			capture_prev_view_visible_0 = view_visible[0];
+			capture_prev_view_visible_7 = view_visible[7];
+			capture_state = 1;
 		}
 	}
 	
-	// 2. Auto-Capture Room Initialization
+	// F10 Room Initialization (when auto_capture_mode is active)
 	if (auto_capture_mode) {
 		auto_capture_timer++;
 		
@@ -39,67 +50,22 @@ if (GM_build_type == "run") {
 			var _room_name = room_get_name(room);
 			capture_room_name = _room_name;
 			
-			// Initialize tiling variables for auto-capture
 			capture_tile_size = 3000;
 			capture_cols = ceil(room_width / capture_tile_size);
 			capture_rows = ceil(room_height / capture_tile_size);
 			capture_tx = 0;
 			capture_ty = 0;
 			
-			// Save view settings to prevent blacking out
 			capture_prev_view_enabled = view_enabled;
 			capture_prev_view_visible_0 = view_visible[0];
 			capture_prev_view_visible_7 = view_visible[7];
-			
-			// Track captured rooms
-			var _already_captured = false;
-			for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
-				if (LOGLUDO.scenelytics_dev.captured_rooms[i] == _room_name) {
-					_already_captured = true;
-					break;
-				}
-			}
-			if (!_already_captured) {
-				array_push(LOGLUDO.scenelytics_dev.captured_rooms, _room_name);
-			}
 			
 			show_debug_message(">> LOGLUDO: Capturing room '" + _room_name + "' (" + string(capture_cols) + "x" + string(capture_rows) + " tiles)...");
 			capture_state = 1; // Trigger tile capture state machine
 		}
 	}
 	
-	// 2b. On-Demand Single-Room Auto-Capture (Navigating to any uncaptured level)
-	if (!auto_capture_mode && !auto_capture_restart_pending && capture_state == 0) {
-		if (room_timer >= 3 && !room_capture_checked) {
-			room_capture_checked = true;
-			var _rname = room_get_name(room);
-			var _captured = false;
-			for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
-				if (LOGLUDO.scenelytics_dev.captured_rooms[i] == _rname) {
-					_captured = true;
-					break;
-				}
-			}
-			if (!_captured) {
-				show_debug_message(">> LOGLUDO: Detected uncaptured level '" + _rname + "'. Capturing level image in background...");
-				array_push(LOGLUDO.scenelytics_dev.captured_rooms, _rname);
-				LOGLUDO.save_scenelytics_dev();
-				
-				capture_room_name = _rname;
-				capture_tile_size = 3000;
-				capture_cols = ceil(room_width / capture_tile_size);
-				capture_rows = ceil(room_height / capture_tile_size);
-				capture_tx = 0;
-				capture_ty = 0;
-				capture_prev_view_enabled = view_enabled;
-				capture_prev_view_visible_0 = view_visible[0];
-				capture_prev_view_visible_7 = view_visible[7];
-				capture_state = 1;
-			}
-		}
-	}
-	
-	// 3. Tile Capture State Machine (must execute whenever capture_state > 0)
+	// Tile Capture State Machine (Executes for F9 single-room or F10 multi-room)
 	if (capture_state == 1) {
 		// Set up camera for current tile
 		var _cx = capture_tx * capture_tile_size;
@@ -109,7 +75,6 @@ if (GM_build_type == "run") {
 		
 		capture_surface = surface_create(_cw, _ch);
 		view_enabled = true;
-		// Keep view 0 visible if views were originally disabled so the screen doesn't go black during capture
 		if (!capture_prev_view_enabled) {
 			view_visible[0] = true;
 			view_surface_id[0] = -1;
@@ -167,6 +132,19 @@ if (GM_build_type == "run") {
 			}
 			view_enabled = capture_prev_view_enabled;
 			
+			// Record room as successfully captured
+			var _already_captured = false;
+			for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
+				if (LOGLUDO.scenelytics_dev.captured_rooms[i] == capture_room_name) {
+					_already_captured = true;
+					break;
+				}
+			}
+			if (!_already_captured) {
+				array_push(LOGLUDO.scenelytics_dev.captured_rooms, capture_room_name);
+				LOGLUDO.save_scenelytics_dev();
+			}
+			
 			capture_state = 0;
 			show_debug_message(">> LOGLUDO: Room '" + capture_room_name + "' capture complete!");
 		} else {
@@ -175,9 +153,8 @@ if (GM_build_type == "run") {
 		}
 	}
 	
-	// 4. Auto-Capture Room Traversal & Advance
+	// F10 Room Traversal & Advance
 	if (auto_capture_mode) {
-		// When room capture finishes, capture_state returns to 0
 		if (capture_state == 0 && auto_capture_timer > 2) {
 			auto_capture_timer = 0;
 			var _next = room_next(room);
@@ -199,13 +176,12 @@ if (GM_build_type == "run") {
 		exit; // Skip gameplay logic while capturing
 	}
 	
-	// 5. Pending restart after uploads finish
+	// Pending restart after F10 uploads finish
 	if (auto_capture_restart_pending) {
 		auto_capture_restart_timer++;
-		// Wait until all upload requests complete, or timeout after 3 seconds (180 frames)
 		if (LOGLUDO.capture_active_requests <= 0 || auto_capture_restart_timer >= 180) {
 			auto_capture_restart_pending = false;
-			show_debug_message(">> LOGLUDO: SceneLytics Capture complete! Restarting game...");
+			show_debug_message(">> LOGLUDO: SceneLytics full capture complete! Restarting game...");
 			game_restart();
 			exit;
 		}
@@ -220,13 +196,11 @@ if (current_tracked_room != room) {
 	current_tracked_room = room;
 	room_timer = 0;
 	room_ping_sent = false;
-	room_capture_checked = false;
 }
 room_timer++;
 
 // 2. Room performance ping (after 10 seconds)
 if (!room_ping_sent) {
-	
 	// 10 seconds (using dynamic game speed so it scales properly)
 	if (room_timer >= (10 * game_get_speed(gamespeed_fps))) {
 		// --- SEND PAYLOAD ---
