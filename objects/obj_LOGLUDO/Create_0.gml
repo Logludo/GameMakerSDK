@@ -42,8 +42,6 @@ capture_prev_view_visible_7 = false;
 auto_capture_mode = false;
 auto_capture_original_room = -1;
 auto_capture_timer = 0;
-auto_capture_prompt_checked = false;
-auto_capture_dialog_id = -1;
 auto_capture_restart_pending = false;
 auto_capture_restart_timer = 0;
 

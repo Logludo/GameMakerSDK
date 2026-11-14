@@ -2,27 +2,7 @@
 
 // --- Auto-Capture Prompt & Sequence (DEV ONLY) ---
 if (GM_build_type == "run") {
-	// 1. Initial Prompt Check (runs once per game launch)
-	if (!auto_capture_prompt_checked && !auto_capture_mode && !auto_capture_restart_pending) {
-		auto_capture_prompt_checked = true;
-		
-		var _now = logludo_get_unix_time();
-		var _has_captured = (LOGLUDO.scenelytics_dev.last_capture_time > 0);
-		var _is_suppressed = (LOGLUDO.scenelytics_dev.dont_remind_until > _now);
-		
-		if (!_has_captured && !_is_suppressed) {
-			show_debug_message(">> --------------------------------------------------");
-			show_debug_message(">> LOGLUDO: SceneLytics dev capture prompt");
-			show_debug_message(">> 1 = Run SceneLytics Capture");
-			show_debug_message(">> 2 = Skip for this session");
-			show_debug_message(">> 3 = Don't remind for 1 week");
-			show_debug_message(">> --------------------------------------------------");
-			var _msg = "SceneLytics Capture? 1 = Run, 2 = Skip, 3 = Snooze 1 week";
-			auto_capture_dialog_id = get_integer_async(_msg, 1);
-		}
-	}
-	
-	// Manual trigger fallback: typing "recapture" (resets captured list and captures all rooms)
+	// Manual trigger: typing "recapture" (resets captured list and captures all rooms)
 	if (string_pos("recapture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
 		LOGLUDO.scenelytics_dev.captured_rooms = [];
@@ -38,7 +18,7 @@ if (GM_build_type == "run") {
 		}
 	}
 
-	// Manual trigger fallback: typing "capture"
+	// Manual trigger: typing "capture"
 	if (string_pos("capture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
 		if (!auto_capture_mode && !auto_capture_restart_pending) {
