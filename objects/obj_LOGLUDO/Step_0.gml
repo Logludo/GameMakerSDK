@@ -115,8 +115,9 @@ if (GM_build_type == "run") {
 			view_surface_id[0] = -1;
 		}
 		view_visible[7] = true;
-		if (camera_exists(view_camera[7])) {
+		if (view_camera[7] != -1) {
 			camera_destroy(view_camera[7]);
+			view_camera[7] = -1;
 		}
 		view_camera[7] = camera_create_view(_cx, _cy, _cw, _ch);
 		view_surface_id[7] = capture_surface;
@@ -156,10 +157,10 @@ if (GM_build_type == "run") {
 			// Clean up view 7 and restore original view settings
 			view_visible[7] = capture_prev_view_visible_7;
 			view_surface_id[7] = -1;
-			if (camera_exists(view_camera[7])) {
+			if (view_camera[7] != -1) {
 				camera_destroy(view_camera[7]);
+				view_camera[7] = -1;
 			}
-			view_camera[7] = -1;
 			
 			if (!capture_prev_view_enabled) {
 				view_visible[0] = capture_prev_view_visible_0;

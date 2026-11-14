@@ -37,6 +37,7 @@ capture_tile_size = 3000;
 capture_prev_view_enabled = false;
 capture_prev_view_visible_0 = false;
 capture_prev_view_visible_7 = false;
+view_camera[7] = -1;
 
 // Auto-Capture Sequence State
 auto_capture_mode = false;
