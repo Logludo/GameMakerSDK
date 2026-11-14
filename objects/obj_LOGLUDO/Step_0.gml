@@ -1,17 +1,18 @@
 /// @desc Room Performance Pings & SceneLytics Hotkeys (F9 / F10)
 
-// --- SceneLytics Manual Captures (DEV ONLY) ---
-if (GM_build_type == "run") {
-	// F10: Full Game Capture (Walks through all rooms sequentially)
+// --- SceneLytics Manual Captures (DEV ONLY: RUN FROM IDE / DEBUG ONLY) ---
+if (GM_build_type == "run" || debug_mode) {
+	// F10: Full Game Capture (DEV ONLY - Walks through all rooms sequentially)
 	if (keyboard_check_pressed(vk_f10) || string_pos("recapture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
-		LOGLUDO.scenelytics_dev.captured_rooms = [];
-		LOGLUDO.scenelytics_dev.last_capture_time = 0;
-		LOGLUDO.save_scenelytics_dev();
-		show_debug_message(">> --------------------------------------------------");
-		show_debug_message(">> LOGLUDO: F10 pressed - Starting full game SceneLytics capture...");
-		show_debug_message(">> --------------------------------------------------");
 		if (!auto_capture_mode && !auto_capture_restart_pending && capture_state == 0) {
+			show_message("DEV ONLY: CAPTURING FULL GAME\n\nSceneLytics will now tour through all game rooms to capture level layouts.\nClick OK to begin.");
+			show_debug_message(">> --------------------------------------------------");
+			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING FULL GAME");
+			show_debug_message(">> --------------------------------------------------");
+			LOGLUDO.scenelytics_dev.captured_rooms = [];
+			LOGLUDO.scenelytics_dev.last_capture_time = 0;
+			LOGLUDO.save_scenelytics_dev();
 			auto_capture_mode = true;
 			auto_capture_original_room = room;
 			auto_capture_timer = 0;
@@ -20,13 +21,14 @@ if (GM_build_type == "run") {
 		}
 	}
 
-	// F9: Single Room Capture (Captures the current active room)
+	// F9: Single Room Capture (DEV ONLY - Captures the current active room)
 	if (keyboard_check_pressed(vk_f9) || string_pos("capture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
 		if (capture_state == 0) {
 			var _rname = room_get_name(room);
+			show_message("DEV ONLY: CAPTURING CURRENT SCREENSHOT\n\nRoom: " + _rname + "\nClick OK to capture and upload this level image.");
 			show_debug_message(">> --------------------------------------------------");
-			show_debug_message(">> LOGLUDO: F9 pressed - Capturing SceneLytics for room: " + _rname);
+			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING CURRENT SCREENSHOT (" + _rname + ")");
 			show_debug_message(">> --------------------------------------------------");
 			capture_room_name = _rname;
 			capture_tile_size = 3000;
