@@ -45,19 +45,14 @@ auto_capture_timer = 0;
 auto_capture_restart_pending = false;
 auto_capture_restart_timer = 0;
 
-// Check if a goober crashed the game last time
-if (file_exists("logludo_crash.json")) {
-	var _f = file_text_open_read("logludo_crash.json");
-	var _str = "";
-	while (!file_text_eof(_f)) { _str += file_text_read_string(_f); file_text_readln(_f); }
-	file_text_close(_f);
-	
+// Check if a crash was caught last session
+var _crash_str = logludo_file_read_all("logludo_crash.json");
+if (_crash_str != "") {
 	try {
-		var _crash_data = json_parse(_str);
-		LOGLUDO.send_event("error", _crash_data); // Ship off the crash data!
+		var _crash_data = json_parse(_crash_str);
+		LOGLUDO.send_event("error", _crash_data);
 	} catch(e) {}
-	
-	file_delete("logludo_crash.json"); // Clean up
+	file_delete("logludo_crash.json");
 }
 
 // Convert platform enums to standard strings for the dashboard targets

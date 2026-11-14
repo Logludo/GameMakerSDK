@@ -215,7 +215,7 @@ if (!room_ping_sent) {
 }
 
 // 3. Update Tracked Paths for Scenelytics
-if (variable_global_exists("logludo_sdk")) {
+if (variable_global_exists("logludo_sdk") && variable_struct_names_count(LOGLUDO.tracked_paths) > 0) {
 	var _keys = variable_struct_get_names(LOGLUDO.tracked_paths);
 	var _len = array_length(_keys);
 	for(var i = 0; i < _len; i++) {
