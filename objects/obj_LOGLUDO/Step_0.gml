@@ -236,8 +236,9 @@ if (variable_global_exists("logludo_sdk") && variable_struct_names_count(LOGLUDO
 
 // 4. Application Lifecycle & Timeout Threshold
 if (variable_global_exists("logludo_sdk")) {
-	// Timeout Threshold: 60 seconds (60000 ms)
-	if (current_time - LOGLUDO.last_flush_time > 60000) {
+	// Timeout Threshold: 2 seconds in dev/run mode, 60 seconds in release
+	var _flush_interval = (GM_build_type == "run" || debug_mode) ? 2000 : 60000;
+	if (current_time - LOGLUDO.last_flush_time > _flush_interval) {
 		if (array_length(LOGLUDO.event_buffer) > 0 && LOGLUDO.request_id == -1) {
 			LOGLUDO.flush_events();
 		}

@@ -126,6 +126,34 @@ LOGLUDO = {
 		return _result;
 	},
 
+	aggregate_get_all: function(_pop = false) {
+		var _res = {};
+		var _names = variable_struct_get_names(_aggregates);
+		for (var i = 0; i < array_length(_names); i++) {
+			var _k = _names[i];
+			var _agg = variable_struct_get(_aggregates, _k);
+			if (_agg.type == "sum") {
+				variable_struct_set(_res, _k, _agg.value);
+			} else if (_agg.type == "average") {
+				variable_struct_set(_res, _k, (_agg.count > 0) ? (_agg.sum / _agg.count) : 0);
+			} else if (_agg.type == "frequency") {
+				var _keys = variable_struct_get_names(_agg.map);
+				var _arr = [];
+				for (var j = 0; j < array_length(_keys); j++) {
+					var _item = _keys[j];
+					array_push(_arr, { item: _item, count: variable_struct_get(_agg.map, _item) });
+				}
+				array_sort(_arr, function(a, b) { return b.count - a.count; });
+				if (array_length(_arr) > 10) array_resize(_arr, 10);
+				variable_struct_set(_res, _k, _arr);
+			}
+		}
+		if (_pop) {
+			_aggregates = {};
+		}
+		return _res;
+	},
+
 	init: function() {
 		var _now = logludo_get_unix_time();
 		session_id = "sess_" + string(_now) + "_" + string(get_timer());
@@ -351,8 +379,8 @@ LOGLUDO = {
 	
 		array_push(event_buffer, _body);
 	
-		var _is_dev_handshake = (_name == "session_start" && (GM_build_type == "run" || debug_mode));
-		if (_is_dev_handshake || array_length(event_buffer) >= batch_limit) {
+		var _is_dev = (GM_build_type == "run" || debug_mode);
+		if (_is_dev || array_length(event_buffer) >= batch_limit) {
 			if (request_id == -1) {
 				flush_events();
 			}
