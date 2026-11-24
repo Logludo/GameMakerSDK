@@ -92,6 +92,12 @@ logludo_track("progression", "level_complete", {
     time_taken_seconds: 142
 });
 
+// Track Funnel Progression steps (using generated step IDs from your LogLudo Dashboard):
+LOGLUDO.funnel_step("tutorial_complete_aXz1", {
+    duration_sec: 42,
+    attempts: 1
+});
+
 // Track player death with coordinates for Scenelytics
 logludo_track("gameplay", "player_death", {
     hazard: "lava_pit",

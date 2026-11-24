@@ -54,6 +54,28 @@ LOGLUDO = {
 	capture_active_requests: 0,
 	capture_request_ids: {},
 	
+	active_experiments: [],
+	experiment_flags: {},
+	experiment_request_id: -1,
+
+	experiment: function(_name, _default_val = false) {
+		if (variable_struct_exists(experiment_flags, _name)) {
+			return variable_struct_get(experiment_flags, _name);
+		}
+		for (var i = 0; i < array_length(active_experiments); i++) {
+			if (active_experiments[i] == _name) return true;
+		}
+		return _default_val;
+	},
+
+	fetch_experiments: function() {
+		if (global.logludo_settings.game_ID == "" || global.logludo_settings.game_ID == "__LOGLUDO_INJECT_GAME_ID_HERE__") return;
+		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(first_open_date);
+		var _headers = ds_map_create();
+		experiment_request_id = http_request(_url, "GET", _headers, "");
+		ds_map_destroy(_headers);
+	},
+	
 	events_this_second: 0,
 	last_event_second: 0,
 	last_flush_time: 0,
@@ -236,6 +258,23 @@ LOGLUDO = {
 		if (GM_build_type == "run" || debug_mode) {
 			load_scenelytics_dev();
 		}
+
+		// 4. Load Cached Experiments & Fetch Latest Flags
+		var _exp_str = logludo_file_read_all("logludo_experiments.json");
+		if (_exp_str != "") {
+			try {
+				var _saved_exp = json_parse(_exp_str);
+				if (is_struct(_saved_exp)) {
+					if (variable_struct_exists(_saved_exp, "experiments") && is_array(_saved_exp.experiments)) {
+						active_experiments = _saved_exp.experiments;
+					}
+					if (variable_struct_exists(_saved_exp, "flags") && is_struct(_saved_exp.flags)) {
+						experiment_flags = _saved_exp.flags;
+					}
+				}
+			} catch(e) {}
+		}
+		fetch_experiments();
 	},
 
 	load_scenelytics_dev: function() {
@@ -355,6 +394,11 @@ LOGLUDO = {
 		
 		var _bt = (GM_build_type == "run" || debug_mode) ? "test" : "build";
 		variable_struct_set(_payload, "build_type", _bt);
+
+		// Attach active experiments to all outbound payloads
+		if (array_length(active_experiments) > 0 && !variable_struct_exists(_payload, "experiments")) {
+			variable_struct_set(_payload, "experiments", active_experiments);
+		}
 
 		var _payload_str = json_stringify(_payload);
 		
