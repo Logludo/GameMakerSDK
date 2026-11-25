@@ -310,15 +310,17 @@ LOGLUDO = {
 		send_event(_category, _payload);
 	},
 
-	funnel_step: function(_step_name, _payload = {}) {
+	funnel_step: function(_step_id, _payload = {}) {
 		if (!is_struct(_payload)) _payload = {};
-		variable_struct_set(_payload, "step_name", _step_name);
+		variable_struct_set(_payload, "step_id", _step_id);
+		variable_struct_set(_payload, "step_name", _step_id);
 		send_action("progression", "funnel_step", _payload);
 	},
 
-	funnel_dropoff: function(_step_name, _reason = "abandoned", _payload = {}) {
+	funnel_dropoff: function(_step_id, _reason = "abandoned", _payload = {}) {
 		if (!is_struct(_payload)) _payload = {};
-		variable_struct_set(_payload, "step_name", _step_name);
+		variable_struct_set(_payload, "step_id", _step_id);
+		variable_struct_set(_payload, "step_name", _step_id);
 		variable_struct_set(_payload, "dropoff_reason", _reason);
 		send_action("progression", "dropoff", _payload);
 	},
