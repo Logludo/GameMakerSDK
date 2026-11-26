@@ -92,7 +92,7 @@ logludo_track("progression", "level_complete", {
     time_taken_seconds: 142
 });
 
-// Track Funnel Progression steps (pass the Step ID from your LogLudo Dashboard):
+// Track Funnel Progression steps (automatically guarded once-per-user without identifying the player):
 LOGLUDO.funnel_step("tutorial_complete_aXz1");
 
 // Or optionally attach extra contextual metrics:

@@ -37,6 +37,7 @@ function logludo_get_unix_time() {
 }
 
 LOGLUDO = {
+	initialized: false,
 	session_id: "",
 	is_first_session_today: false,
 
@@ -46,6 +47,9 @@ LOGLUDO = {
 	session_count: 0,
 	active_mask: 0,
 	first_open_date: 0,
+	install_time: 0,
+	completed_funnel_steps: [],
+	completed_funnel_dropoffs: [],
 
 	event_buffer: [],     
 	pending_batch: [],    
@@ -86,6 +90,14 @@ LOGLUDO = {
 		game_id: "",
 		last_capture_time: 0,
 		captured_rooms: []
+	},
+
+	capture_queue: {
+		game_id: "",
+		active: false,
+		attempting_room: "",
+		completed_rooms: [],
+		skipped_rooms: []
 	},
 	
 	track_path: function(_inst, _max_length = 60) {
@@ -176,7 +188,35 @@ LOGLUDO = {
 		return _res;
 	},
 
+	_has_item: function(_arr, _val) {
+		if (!is_array(_arr)) return false;
+		var _len = array_length(_arr);
+		for (var i = 0; i < _len; i++) {
+			if (_arr[i] == _val) return true;
+		}
+		return false;
+	},
+
+	save_device_data: function() {
+		var _today_str = string(current_year) + "-" + string(current_month) + "-" + string(current_day);
+		var _device_data = {
+			game_id: global.logludo_settings.game_ID,
+			bucket: bucket,
+			install_time: install_time,
+			session_count: session_count,
+			active_mask: active_mask,
+			first_open_date: first_open_date,
+			last_session_date: _today_str,
+			completed_funnel_steps: completed_funnel_steps,
+			completed_funnel_dropoffs: completed_funnel_dropoffs
+		};
+		logludo_file_write_all("logludo_device.json", json_stringify(_device_data));
+	},
+
 	init: function() {
+		if (initialized) return;
+		initialized = true;
+
 		var _now = logludo_get_unix_time();
 		session_id = "sess_" + string(_now) + "_" + string(get_timer());
 		last_flush_time = current_time;
@@ -191,7 +231,7 @@ LOGLUDO = {
 		}
 	
 		// 2. Handle Device Identity & Cohorts
-		var _install_time = _now;
+		install_time = _now;
 		var _today_str = string(current_year) + "-" + string(current_month) + "-" + string(current_day);
 		var _reset_device_data = false;
 	
@@ -203,10 +243,20 @@ LOGLUDO = {
 					_reset_device_data = true;
 				} else {
 					if (variable_struct_exists(_device_data, "bucket")) bucket = _device_data.bucket;
-					if (variable_struct_exists(_device_data, "install_time")) _install_time = _device_data.install_time;
+					if (variable_struct_exists(_device_data, "install_time")) install_time = _device_data.install_time;
 					if (variable_struct_exists(_device_data, "session_count")) session_count = _device_data.session_count;
 					if (variable_struct_exists(_device_data, "active_mask")) active_mask = _device_data.active_mask;
 					if (variable_struct_exists(_device_data, "first_open_date")) first_open_date = _device_data.first_open_date;
+					if (variable_struct_exists(_device_data, "completed_funnel_steps") && is_array(_device_data.completed_funnel_steps)) {
+						completed_funnel_steps = _device_data.completed_funnel_steps;
+					} else {
+						completed_funnel_steps = [];
+					}
+					if (variable_struct_exists(_device_data, "completed_funnel_dropoffs") && is_array(_device_data.completed_funnel_dropoffs)) {
+						completed_funnel_dropoffs = _device_data.completed_funnel_dropoffs;
+					} else {
+						completed_funnel_dropoffs = [];
+					}
 				
 					if (!is_real(first_open_date) || first_open_date < 1000000000) {
 						first_open_date = _now;
@@ -229,8 +279,10 @@ LOGLUDO = {
 			first_open_date = _now;
 			session_count = 0;
 			active_mask = 0;
-			_install_time = _now;
+			install_time = _now;
 			is_first_session_today = true;
+			completed_funnel_steps = [];
+			completed_funnel_dropoffs = [];
 		}
 	
 		// Current session calculations
@@ -242,21 +294,12 @@ LOGLUDO = {
 			active_mask = active_mask | (1 << days_since_install);
 		}
 	
-		var _device_data = {
-			game_id: global.logludo_settings.game_ID,
-			bucket: bucket,
-			install_time: _install_time,
-			session_count: session_count,
-			active_mask: active_mask,
-			first_open_date: first_open_date,
-			last_session_date: _today_str
-		};
-	
-		logludo_file_write_all("logludo_device.json", json_stringify(_device_data));
+		save_device_data();
 		
 		// 3. Dev SceneLytics Cache
 		if (GM_build_type == "run" || debug_mode) {
 			load_scenelytics_dev();
+			load_capture_queue();
 		}
 
 		// 4. Load Cached Experiments & Fetch Latest Flags
@@ -300,6 +343,65 @@ LOGLUDO = {
 		logludo_file_write_all("logludo_scenelytics_dev.json", json_stringify(scenelytics_dev));
 	},
 
+	load_capture_queue: function() {
+		var _str = logludo_file_read_all("logludo_capture_queue.json");
+		if (_str != "") {
+			try {
+				var _data = json_parse(_str);
+				if (is_struct(_data) && variable_struct_exists(_data, "game_id") && _data.game_id == global.logludo_settings.game_ID) {
+					capture_queue.game_id = _data.game_id;
+					capture_queue.active = variable_struct_exists(_data, "active") ? bool(_data.active) : false;
+					capture_queue.attempting_room = variable_struct_exists(_data, "attempting_room") ? string(_data.attempting_room) : "";
+					capture_queue.completed_rooms = (variable_struct_exists(_data, "completed_rooms") && is_array(_data.completed_rooms)) ? _data.completed_rooms : [];
+					capture_queue.skipped_rooms = (variable_struct_exists(_data, "skipped_rooms") && is_array(_data.skipped_rooms)) ? _data.skipped_rooms : [];
+					return;
+				}
+			} catch(e) {}
+		}
+		capture_queue.game_id = global.logludo_settings.game_ID;
+		capture_queue.active = false;
+		capture_queue.attempting_room = "";
+		capture_queue.completed_rooms = [];
+		capture_queue.skipped_rooms = [];
+	},
+
+	save_capture_queue: function() {
+		capture_queue.game_id = global.logludo_settings.game_ID;
+		logludo_file_write_all("logludo_capture_queue.json", json_stringify(capture_queue));
+	},
+
+	mark_capture_room_completed: function(_room_name) {
+		if (!_has_item(capture_queue.completed_rooms, _room_name)) {
+			array_push(capture_queue.completed_rooms, _room_name);
+		}
+		if (capture_queue.attempting_room == _room_name) {
+			capture_queue.attempting_room = "";
+		}
+		save_capture_queue();
+	},
+
+	mark_capture_room_skipped: function(_room_name) {
+		if (_room_name != "" && !_has_item(capture_queue.completed_rooms, _room_name) && !_has_item(capture_queue.skipped_rooms, _room_name)) {
+			array_push(capture_queue.skipped_rooms, _room_name);
+		}
+		if (capture_queue.attempting_room == _room_name) {
+			capture_queue.attempting_room = "";
+		}
+		save_capture_queue();
+	},
+
+	get_next_uncaptured_room: function() {
+		var _r = room_first;
+		while (_r != -1) {
+			var _rname = room_get_name(_r);
+			if (!_has_item(capture_queue.completed_rooms, _rname) && !_has_item(capture_queue.skipped_rooms, _rname)) {
+				return _r;
+			}
+			_r = room_next(_r);
+		}
+		return -1;
+	},
+
 	save_offline: function() {
 		logludo_file_write_all("logludo_offline.json", json_stringify(event_buffer));
 	},
@@ -311,21 +413,54 @@ LOGLUDO = {
 	},
 
 	funnel_step: function(_step_id, _payload = {}) {
+		if (!initialized) init();
+		if (is_undefined(_step_id)) return;
+		var _step_key = string_lower(string(_step_id));
+		if (_step_key == "") return;
+
+		// Privacy-preserving once-per-install guard: each funnel step fires at most once per user without any user ID
+		if (_has_item(completed_funnel_steps, _step_key)) {
+			return;
+		}
+
+		var _prior = [];
+		array_copy(_prior, 0, completed_funnel_steps, 0, array_length(completed_funnel_steps));
+		array_push(completed_funnel_steps, _step_key);
+		save_device_data();
+
 		if (!is_struct(_payload)) _payload = {};
 		variable_struct_set(_payload, "step_id", _step_id);
 		variable_struct_set(_payload, "step_name", _step_id);
+		variable_struct_set(_payload, "funnel_once", true);
+		if (!variable_struct_exists(_payload, "prior_steps")) {
+			variable_struct_set(_payload, "prior_steps", _prior);
+		}
 		send_action("progression", "funnel_step", _payload);
 	},
 
 	funnel_dropoff: function(_step_id, _reason = "abandoned", _payload = {}) {
+		if (!initialized) init();
+		if (is_undefined(_step_id)) return;
+		var _step_key = string_lower(string(_step_id));
+		if (_step_key == "") return;
+
+		// Skip dropoff if user already completed this step or already reported dropoff for it
+		if (_has_item(completed_funnel_steps, _step_key) || _has_item(completed_funnel_dropoffs, _step_key)) {
+			return;
+		}
+		array_push(completed_funnel_dropoffs, _step_key);
+		save_device_data();
+
 		if (!is_struct(_payload)) _payload = {};
 		variable_struct_set(_payload, "step_id", _step_id);
 		variable_struct_set(_payload, "step_name", _step_id);
 		variable_struct_set(_payload, "dropoff_reason", _reason);
+		variable_struct_set(_payload, "funnel_once", true);
 		send_action("progression", "dropoff", _payload);
 	},
 
 	send_event: function(_name, _payload) {
+		if (!initialized) init();
 		// Rate limiting: max 20 events/sec (exempting critical lifecycle events)
 		var _current_sec = current_time div 1000;
 		if (_current_sec != last_event_second) {
@@ -517,13 +652,29 @@ LOGLUDO = {
 
 // Crash Catcher: Writes crash data to local file and sends on next boot
 exception_unhandled_handler(function(ex) {
+	var _scene_name = room_exists(room) ? room_get_name(room) : "unknown";
 	var _crash_data = {
 		severity: "fatal_crash",
 		message: ex.message,
 		stack_trace: ex.longMessage,
-		current_scene: room_exists(room) ? room_get_name(room) : "unknown"
+		current_scene: _scene_name
 	};
 	logludo_file_write_all("logludo_crash.json", json_stringify(_crash_data));
+
+	// If a dev SceneLytics full-game capture tour is active, skip the crashed room and restart to keep capturing
+	if ((GM_build_type == "run" || debug_mode) && variable_global_exists("logludo_sdk") && LOGLUDO.capture_queue.active) {
+		var _failed_room = LOGLUDO.capture_queue.attempting_room != "" ? LOGLUDO.capture_queue.attempting_room : _scene_name;
+		if (_failed_room != "" && _failed_room != "unknown") {
+			LOGLUDO.mark_capture_room_skipped(_failed_room);
+		} else {
+			LOGLUDO.capture_queue.attempting_room = "";
+			LOGLUDO.save_capture_queue();
+		}
+		show_debug_message(">> LOGLUDO: Room '" + string(_failed_room) + "' crashed during capture! Skipping and restarting...");
+		game_restart();
+		return 0;
+	}
+
 	show_message(ex.longMessage);
 	return 0;
 });

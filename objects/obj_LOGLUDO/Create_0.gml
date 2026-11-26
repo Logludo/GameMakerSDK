@@ -55,6 +55,28 @@ if (_crash_str != "") {
 	file_delete("logludo_crash.json");
 }
 
+// Resume SceneLytics Full-Game Capture if interrupted by a room crash
+if ((GM_build_type == "run" || debug_mode) && LOGLUDO.capture_queue.active) {
+	if (LOGLUDO.capture_queue.attempting_room != "") {
+		show_debug_message(">> LOGLUDO: Previous capture attempt on room '" + LOGLUDO.capture_queue.attempting_room + "' did not complete. Skipping...");
+		LOGLUDO.mark_capture_room_skipped(LOGLUDO.capture_queue.attempting_room);
+	}
+	var _resume_room = LOGLUDO.get_next_uncaptured_room();
+	if (_resume_room != -1) {
+		auto_capture_mode = true;
+		auto_capture_timer = 0;
+		LOGLUDO.capture_queue.attempting_room = room_get_name(_resume_room);
+		LOGLUDO.save_capture_queue();
+		show_debug_message(">> LOGLUDO: Resuming SceneLytics capture at room '" + room_get_name(_resume_room) + "'...");
+		room_goto(_resume_room);
+	} else {
+		LOGLUDO.capture_queue.active = false;
+		LOGLUDO.capture_queue.attempting_room = "";
+		LOGLUDO.save_capture_queue();
+		show_debug_message(">> LOGLUDO: SceneLytics capture tour complete (" + string(array_length(LOGLUDO.capture_queue.completed_rooms)) + " captured, " + string(array_length(LOGLUDO.capture_queue.skipped_rooms)) + " skipped).");
+	}
+}
+
 // Convert platform enums to standard strings for the dashboard targets
 var _platform_string = "Unknown";
 switch(os_type) {

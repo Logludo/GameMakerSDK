@@ -6,13 +6,20 @@ if (GM_build_type == "run" || debug_mode) {
 	if (keyboard_check_pressed(vk_f10) || string_pos("recapture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
 		if (!auto_capture_mode && !auto_capture_restart_pending && capture_state == 0) {
-			show_message("DEV ONLY: CAPTURING FULL GAME\n\nSceneLytics will now tour through all game rooms to capture level layouts.\nClick OK to begin.");
+			show_message("DEV ONLY: CAPTURING FULL GAME\n\nSceneLytics will now tour through all game rooms to capture level layouts.\nIf a room crashes, it will be skipped automatically on restart.\nClick OK to begin.");
 			show_debug_message(">> --------------------------------------------------");
 			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING FULL GAME");
 			show_debug_message(">> --------------------------------------------------");
 			LOGLUDO.scenelytics_dev.captured_rooms = [];
 			LOGLUDO.scenelytics_dev.last_capture_time = 0;
 			LOGLUDO.save_scenelytics_dev();
+
+			LOGLUDO.capture_queue.active = true;
+			LOGLUDO.capture_queue.completed_rooms = [];
+			LOGLUDO.capture_queue.skipped_rooms = [];
+			LOGLUDO.capture_queue.attempting_room = room_get_name(room_first);
+			LOGLUDO.save_capture_queue();
+
 			auto_capture_mode = true;
 			auto_capture_original_room = room;
 			auto_capture_timer = 0;
@@ -146,6 +153,9 @@ if (GM_build_type == "run" || debug_mode) {
 				array_push(LOGLUDO.scenelytics_dev.captured_rooms, capture_room_name);
 				LOGLUDO.save_scenelytics_dev();
 			}
+			if (auto_capture_mode) {
+				LOGLUDO.mark_capture_room_completed(capture_room_name);
+			}
 			
 			capture_state = 0;
 			show_debug_message(">> LOGLUDO: Room '" + capture_room_name + "' capture complete!");
@@ -159,16 +169,29 @@ if (GM_build_type == "run" || debug_mode) {
 	if (auto_capture_mode) {
 		if (capture_state == 0 && auto_capture_timer > 2) {
 			auto_capture_timer = 0;
-			var _next = room_next(room);
+			var _next = LOGLUDO.get_next_uncaptured_room();
 			if (_next != -1) {
-				show_debug_message(">> LOGLUDO: Advancing to next room: " + room_get_name(_next));
+				var _next_name = room_get_name(_next);
+				show_debug_message(">> LOGLUDO: Advancing to next room: " + _next_name);
+				LOGLUDO.capture_queue.attempting_room = _next_name;
+				LOGLUDO.save_capture_queue();
 				room_goto(_next);
 			} else {
 				// Finished all rooms in the game!
 				auto_capture_mode = false;
+				LOGLUDO.capture_queue.active = false;
+				LOGLUDO.capture_queue.attempting_room = "";
+				LOGLUDO.save_capture_queue();
+
 				LOGLUDO.scenelytics_dev.last_capture_time = logludo_get_unix_time();
 				LOGLUDO.save_scenelytics_dev();
-				show_debug_message(">> LOGLUDO: All rooms captured! Finalizing uploads...");
+
+				var _skipped_count = array_length(LOGLUDO.capture_queue.skipped_rooms);
+				if (_skipped_count > 0) {
+					show_debug_message(">> LOGLUDO: Capture tour finished! Captured " + string(array_length(LOGLUDO.capture_queue.completed_rooms)) + " room(s), skipped " + string(_skipped_count) + " crashed room(s): " + string(LOGLUDO.capture_queue.skipped_rooms));
+				} else {
+					show_debug_message(">> LOGLUDO: All rooms captured! Finalizing uploads...");
+				}
 				
 				auto_capture_restart_pending = true;
 				auto_capture_restart_timer = 0;
