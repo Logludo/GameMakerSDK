@@ -19,8 +19,10 @@ show_debug_message(">> LOGLUDO: Controller initialized!");
 
 LOGLUDO.init(); // Load offline events & prepare identity tracks!
 
-// Setup for room performance pings
+// Setup for room performance pings & scene duration tracking
 current_tracked_room = room;
+current_scene_name = room_exists(room) ? room_get_name(room) : "unknown";
+scene_enter_time_ms = current_time;
 room_timer = 0;
 room_ping_sent = false;
 

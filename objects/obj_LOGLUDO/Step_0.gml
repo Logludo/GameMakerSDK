@@ -216,9 +216,24 @@ if (GM_build_type == "run" || debug_mode) {
 // ----------------------------------------
 
 
-// 1. Did the gentleman change rooms? If so, reset!
+// 1. Did the player change rooms? Emit time spent in the previous scene, then reset!
 if (current_tracked_room != room) {
+	var _prev_scene = variable_instance_exists(id, "current_scene_name") ? current_scene_name : "";
+	var _scene_elapsed_s = variable_instance_exists(id, "scene_enter_time_ms")
+		? max(0, round((current_time - scene_enter_time_ms) / 100) / 10)
+		: 0;
+	if (_prev_scene != "" && _scene_elapsed_s >= 0.2) {
+		LOGLUDO.send_action("gameplay", "scene_exit", {
+			room_name: _prev_scene,
+			scene_name: _prev_scene,
+			next_scene: room_exists(room) ? room_get_name(room) : "unknown",
+			duration_seconds: _scene_elapsed_s,
+			is_session_exit: false
+		});
+	}
 	current_tracked_room = room;
+	current_scene_name = room_exists(room) ? room_get_name(room) : "unknown";
+	scene_enter_time_ms = current_time;
 	room_timer = 0;
 	room_ping_sent = false;
 }

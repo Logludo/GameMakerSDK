@@ -1,8 +1,24 @@
 /// @desc Session end
 
+// Emit final scene duration & exit telemetry before closing session
+if (variable_instance_exists(id, "current_scene_name") && current_scene_name != "") {
+	var _scene_elapsed_s = variable_instance_exists(id, "scene_enter_time_ms")
+		? max(0, round((current_time - scene_enter_time_ms) / 100) / 10)
+		: 0;
+	LOGLUDO.send_action("gameplay", "scene_exit", {
+		room_name: current_scene_name,
+		scene_name: current_scene_name,
+		next_scene: "",
+		duration_seconds: _scene_elapsed_s,
+		is_session_exit: true,
+		exit_state: "normal_quit"
+	});
+}
+
 var _payload = {
 	duration_seconds: round(current_time / 1000),
-	exit_state: "normal_quit"
+	exit_state: "normal_quit",
+	last_scene: variable_instance_exists(id, "current_scene_name") ? current_scene_name : (room_exists(room) ? room_get_name(room) : "unknown")
 };
 
 // Automatically bundle any in-memory aggregates (e.g. fruits_eaten_run) into session_end
