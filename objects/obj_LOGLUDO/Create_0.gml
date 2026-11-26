@@ -44,6 +44,7 @@ view_camera[7] = -1;
 auto_capture_mode = false;
 auto_capture_original_room = -1;
 auto_capture_timer = 0;
+auto_capture_redirect_hops = 0;
 auto_capture_restart_pending = false;
 auto_capture_restart_timer = 0;
 
@@ -67,6 +68,7 @@ if ((GM_build_type == "run" || debug_mode) && LOGLUDO.capture_queue.active) {
 	if (_resume_room != -1) {
 		auto_capture_mode = true;
 		auto_capture_timer = 0;
+		auto_capture_redirect_hops = 0;
 		LOGLUDO.capture_queue.attempting_room = room_get_name(_resume_room);
 		LOGLUDO.save_capture_queue();
 		show_debug_message(">> LOGLUDO: Resuming SceneLytics capture at room '" + room_get_name(_resume_room) + "'...");

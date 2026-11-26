@@ -36,6 +36,24 @@ function logludo_get_unix_time() {
 	return _unix;
 }
 
+function logludo_cleanup_capture_view(_inst) {
+	if (_inst.capture_surface != -1 && surface_exists(_inst.capture_surface)) {
+		view_surface_id[7] = -1;
+		surface_free(_inst.capture_surface);
+		_inst.capture_surface = -1;
+	}
+	view_visible[7] = _inst.capture_prev_view_visible_7;
+	view_surface_id[7] = -1;
+	if (view_camera[7] != -1) {
+		camera_destroy(view_camera[7]);
+		view_camera[7] = -1;
+	}
+	if (!_inst.capture_prev_view_enabled) {
+		view_visible[0] = _inst.capture_prev_view_visible_0;
+	}
+	view_enabled = _inst.capture_prev_view_enabled;
+}
+
 LOGLUDO = {
 	initialized: false,
 	session_id: "",
@@ -390,14 +408,20 @@ LOGLUDO = {
 		save_capture_queue();
 	},
 
+	is_capture_room_handled: function(_room_name) {
+		return (_has_item(capture_queue.completed_rooms, _room_name) || _has_item(capture_queue.skipped_rooms, _room_name));
+	},
+
 	get_next_uncaptured_room: function() {
 		var _r = room_first;
-		while (_r != -1) {
+		var _guard = 0;
+		while (_r != -1 && _guard < 10000) {
 			var _rname = room_get_name(_r);
-			if (!_has_item(capture_queue.completed_rooms, _rname) && !_has_item(capture_queue.skipped_rooms, _rname)) {
+			if (!is_capture_room_handled(_rname)) {
 				return _r;
 			}
 			_r = room_next(_r);
+			_guard++;
 		}
 		return -1;
 	},

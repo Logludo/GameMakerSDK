@@ -23,6 +23,7 @@ if (GM_build_type == "run" || debug_mode) {
 			auto_capture_mode = true;
 			auto_capture_original_room = room;
 			auto_capture_timer = 0;
+			auto_capture_redirect_hops = 0;
 			room_goto(room_first);
 			exit;
 		}
@@ -52,25 +53,51 @@ if (GM_build_type == "run" || debug_mode) {
 	
 	// F10 Room Initialization (when auto_capture_mode is active)
 	if (auto_capture_mode) {
-		auto_capture_timer++;
-		
-		// Wait 2 frames for drawing to stabilize in the new room
-		if (auto_capture_timer == 2) {
-			var _room_name = room_get_name(room);
-			capture_room_name = _room_name;
-			
-			capture_tile_size = 3000;
-			capture_cols = ceil(room_width / capture_tile_size);
-			capture_rows = ceil(room_height / capture_tile_size);
-			capture_tx = 0;
-			capture_ty = 0;
-			
-			capture_prev_view_enabled = view_enabled;
-			capture_prev_view_visible_0 = view_visible[0];
-			capture_prev_view_visible_7 = view_visible[7];
-			
-			show_debug_message(">> LOGLUDO: Capturing room '" + _room_name + "' (" + string(capture_cols) + "x" + string(capture_rows) + " tiles)...");
-			capture_state = 1; // Trigger tile capture state machine
+		if (auto_capture_redirect_hops > 30) {
+			var _stuck_room = LOGLUDO.capture_queue.attempting_room;
+			if (_stuck_room != "") {
+				show_debug_message(">> LOGLUDO: Room '" + _stuck_room + "' exceeded redirect limit. Marking skipped...");
+				LOGLUDO.mark_capture_room_skipped(_stuck_room);
+			}
+			if (capture_state > 0) {
+				logludo_cleanup_capture_view(id);
+				capture_state = 0;
+			}
+			auto_capture_timer = 3; // Force advance to next uncaptured room
+		} else {
+			auto_capture_timer++;
+
+			// Wait 2 frames for drawing to stabilize in the new room
+			if (auto_capture_timer == 2 && capture_state == 0) {
+				var _room_name = room_get_name(room);
+				var _expected_room = LOGLUDO.capture_queue.attempting_room;
+				if (_expected_room != "" && _expected_room != _room_name) {
+					show_debug_message(">> LOGLUDO: Room '" + _expected_room + "' redirected to '" + _room_name + "' before capture. Marking skipped...");
+					LOGLUDO.mark_capture_room_skipped(_expected_room);
+				}
+
+				if (LOGLUDO.is_capture_room_handled(_room_name)) {
+					show_debug_message(">> LOGLUDO: Room '" + _room_name + "' already processed, advancing...");
+					auto_capture_timer = 3;
+				} else {
+					LOGLUDO.capture_queue.attempting_room = _room_name;
+					LOGLUDO.save_capture_queue();
+
+					capture_room_name = _room_name;
+					capture_tile_size = 3000;
+					capture_cols = ceil(room_width / capture_tile_size);
+					capture_rows = ceil(room_height / capture_tile_size);
+					capture_tx = 0;
+					capture_ty = 0;
+
+					capture_prev_view_enabled = view_enabled;
+					capture_prev_view_visible_0 = view_visible[0];
+					capture_prev_view_visible_7 = view_visible[7];
+
+					show_debug_message(">> LOGLUDO: Capturing room '" + _room_name + "' (" + string(capture_cols) + "x" + string(capture_rows) + " tiles)...");
+					capture_state = 1; // Trigger tile capture state machine
+				}
+			}
 		}
 	}
 	
@@ -100,68 +127,67 @@ if (GM_build_type == "run" || debug_mode) {
 	} else if (capture_state == 2) {
 		capture_state = 3; // Wait one more frame for pipeline to clear
 	} else if (capture_state == 3) {
-		var _fname = "logludo_temp_capture_" + string(capture_tx) + "_" + string(capture_ty) + ".png";
-		if (surface_exists(capture_surface)) {
-			surface_save(capture_surface, _fname);
-			
-			if (file_exists(_fname)) {
-				var _buff = buffer_load(_fname);
-				var _b64 = buffer_base64_encode(_buff, 0, buffer_get_size(_buff));
-				buffer_delete(_buff);
-				
-				LOGLUDO.send_room_capture_tile(capture_room_name, _b64, capture_tx, capture_ty);
-				file_delete(_fname);
+		if (auto_capture_mode && room_get_name(room) != capture_room_name) {
+			logludo_cleanup_capture_view(id);
+			if (capture_room_name != "") {
+				LOGLUDO.mark_capture_room_skipped(capture_room_name);
 			}
-			view_surface_id[7] = -1;
-			surface_free(capture_surface);
-			capture_surface = -1;
-		}
-		
-		// Move to next tile
-		capture_tx++;
-		if (capture_tx >= capture_cols) {
-			capture_tx = 0;
-			capture_ty++;
-		}
-		
-		if (capture_ty >= capture_rows) {
-			// Finished all tiles!
-			LOGLUDO.send_room_manifest(capture_room_name, room_width, room_height, capture_tile_size, capture_cols, capture_rows);
-			
-			// Clean up view 7 and restore original view settings
-			view_visible[7] = capture_prev_view_visible_7;
-			view_surface_id[7] = -1;
-			if (view_camera[7] != -1) {
-				camera_destroy(view_camera[7]);
-				view_camera[7] = -1;
-			}
-			
-			if (!capture_prev_view_enabled) {
-				view_visible[0] = capture_prev_view_visible_0;
-			}
-			view_enabled = capture_prev_view_enabled;
-			
-			// Record room as successfully captured
-			var _already_captured = false;
-			for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
-				if (LOGLUDO.scenelytics_dev.captured_rooms[i] == capture_room_name) {
-					_already_captured = true;
-					break;
-				}
-			}
-			if (!_already_captured) {
-				array_push(LOGLUDO.scenelytics_dev.captured_rooms, capture_room_name);
-				LOGLUDO.save_scenelytics_dev();
-			}
-			if (auto_capture_mode) {
-				LOGLUDO.mark_capture_room_completed(capture_room_name);
-			}
-			
 			capture_state = 0;
-			show_debug_message(">> LOGLUDO: Room '" + capture_room_name + "' capture complete!");
+			auto_capture_timer = 3;
 		} else {
-			// Back to state 1 for the next tile
-			capture_state = 1;
+			var _fname = "logludo_temp_capture_" + string(capture_tx) + "_" + string(capture_ty) + ".png";
+			if (surface_exists(capture_surface)) {
+				surface_save(capture_surface, _fname);
+				
+				if (file_exists(_fname)) {
+					var _buff = buffer_load(_fname);
+					var _b64 = buffer_base64_encode(_buff, 0, buffer_get_size(_buff));
+					buffer_delete(_buff);
+					
+					LOGLUDO.send_room_capture_tile(capture_room_name, _b64, capture_tx, capture_ty);
+					file_delete(_fname);
+				}
+				view_surface_id[7] = -1;
+				surface_free(capture_surface);
+				capture_surface = -1;
+			}
+			
+			// Move to next tile
+			capture_tx++;
+			if (capture_tx >= capture_cols) {
+				capture_tx = 0;
+				capture_ty++;
+			}
+			
+			if (capture_ty >= capture_rows) {
+				// Finished all tiles!
+				LOGLUDO.send_room_manifest(capture_room_name, room_width, room_height, capture_tile_size, capture_cols, capture_rows);
+				
+				// Clean up view 7 and restore original view settings
+				logludo_cleanup_capture_view(id);
+				
+				// Record room as successfully captured
+				var _already_captured = false;
+				for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
+					if (LOGLUDO.scenelytics_dev.captured_rooms[i] == capture_room_name) {
+						_already_captured = true;
+						break;
+					}
+				}
+				if (!_already_captured) {
+					array_push(LOGLUDO.scenelytics_dev.captured_rooms, capture_room_name);
+					LOGLUDO.save_scenelytics_dev();
+				}
+				if (auto_capture_mode) {
+					LOGLUDO.mark_capture_room_completed(capture_room_name);
+				}
+				
+				capture_state = 0;
+				show_debug_message(">> LOGLUDO: Room '" + capture_room_name + "' capture complete!");
+			} else {
+				// Back to state 1 for the next tile
+				capture_state = 1;
+			}
 		}
 	}
 	
@@ -169,6 +195,7 @@ if (GM_build_type == "run" || debug_mode) {
 	if (auto_capture_mode) {
 		if (capture_state == 0 && auto_capture_timer > 2) {
 			auto_capture_timer = 0;
+			auto_capture_redirect_hops = 0;
 			var _next = LOGLUDO.get_next_uncaptured_room();
 			if (_next != -1) {
 				var _next_name = room_get_name(_next);
