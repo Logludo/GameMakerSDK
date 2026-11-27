@@ -33,4 +33,4 @@ LOGLUDO.send_event("session_end", _payload);
 
 // Force the buffer to flush and save offline cache
 LOGLUDO.save_offline();
-LOGLUDO.flush_events();
+LOGLUDO.flush_events(true);

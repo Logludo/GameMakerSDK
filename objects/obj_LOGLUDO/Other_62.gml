@@ -1,5 +1,7 @@
 /// @desc Verify API Response
 
+if (ds_map_exists(async_load, "status") && async_load[? "status"] > 0) exit;
+
 var _id = async_load[? "id"];
 
 // Batch Telemetry Response
@@ -17,7 +19,7 @@ if (_id == LOGLUDO.request_id) {
 			show_debug_message(">> LOGLUDO: Permanent 4xx client error (" + string(_status) + "). Discarding rejected batch to prevent retry storm.");
 			LOGLUDO.clear_pending();
 		} else {
-			LOGLUDO.request_id = -1; 
+			LOGLUDO.mark_flush_failed();
 		}
 	}
 } 

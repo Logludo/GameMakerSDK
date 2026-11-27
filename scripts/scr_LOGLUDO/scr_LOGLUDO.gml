@@ -75,6 +75,11 @@ LOGLUDO = {
 	request_id: -1,       
 	capture_active_requests: 0,
 	capture_request_ids: {},
+	recent_event_history: [],
+	dedup_window_ms: 2000,
+	dedup_history_limit: 32,
+	retry_after_time: 0,
+	retry_backoff_ms: 0,
 	
 	active_experiments: [],
 	experiment_flags: {},
@@ -91,7 +96,7 @@ LOGLUDO = {
 	},
 
 	fetch_experiments: function() {
-		if (global.logludo_settings.game_ID == "" || global.logludo_settings.game_ID == "__LOGLUDO_INJECT_GAME_ID_HERE__") return;
+		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) return;
 		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(first_open_date);
 		var _headers = ds_map_create();
 		experiment_request_id = http_request(_url, "GET", _headers, "");
@@ -238,13 +243,21 @@ LOGLUDO = {
 		var _now = logludo_get_unix_time();
 		session_id = "sess_" + string(_now) + "_" + string(get_timer());
 		last_flush_time = current_time;
+		recent_event_history = [];
+		retry_after_time = 0;
+		retry_backoff_ms = 0;
 		
 		// 1. Load Unsent Log Events
 		var _off_str = logludo_file_read_all("logludo_offline.json");
 		if (_off_str != "") {
 			try {
 				var _saved = json_parse(_off_str);
-				if (is_array(_saved)) event_buffer = _saved;
+				if (is_array(_saved)) {
+					if (array_length(_saved) > 400) {
+						array_delete(_saved, 0, array_length(_saved) - 400);
+					}
+					event_buffer = _saved;
+				}
 			} catch(e) {}
 		}
 	
@@ -485,7 +498,7 @@ LOGLUDO = {
 
 	send_event: function(_name, _payload) {
 		if (!initialized) init();
-		// Rate limiting: max 20 events/sec (exempting critical lifecycle events)
+		// Rate limiting: max 20 events/sec (exempting session lifecycle, errors, monetization, and guarded funnel steps)
 		var _current_sec = current_time div 1000;
 		if (_current_sec != last_event_second) {
 			last_event_second = _current_sec;
@@ -493,11 +506,11 @@ LOGLUDO = {
 		}
 		events_this_second++;
 		
-		var _is_critical = (_name == "session_start" || _name == "session_end" || _name == "error" || _name == "progression" || _name == "monetization");
-		if (events_this_second > 20 && !_is_critical) return;
-		if (array_length(event_buffer) >= 150 && !_is_critical) return;
-
 		if (!is_struct(_payload)) _payload = {};
+		var _is_funnel = (variable_struct_exists(_payload, "funnel_once") && _payload.funnel_once);
+		var _is_critical = (_name == "session_start" || _name == "session_end" || _name == "error" || _name == "monetization" || _is_funnel);
+		if (events_this_second > 20 && !_is_critical) return;
+		if (array_length(event_buffer) >= (_is_critical ? 400 : 150)) return;
 		
 		// Spatial data extraction
 		var _track_to_extract = undefined;
@@ -540,17 +553,6 @@ LOGLUDO = {
 			if (!variable_struct_exists(_payload, "room_name")) {
 				variable_struct_set(_payload, "room_name", room_exists(room) ? room_get_name(room) : "unknown");
 			}
-			
-			// Attach recent movement path if tracked
-			if (!is_undefined(_track_to_extract)) {
-				var _inst_str = string(_track_to_extract);
-				if (variable_struct_exists(tracked_paths, _inst_str)) {
-					var _tracker = variable_struct_get(tracked_paths, _inst_str);
-					var _path_copy = [];
-					array_copy(_path_copy, 0, _tracker.path, 0, array_length(_tracker.path));
-					variable_struct_set(_scene, "recent_path", _path_copy);
-				}
-			}
 		}
 		
 		var _bt = (GM_build_type == "run" || debug_mode) ? "test" : "build";
@@ -561,15 +563,46 @@ LOGLUDO = {
 			variable_struct_set(_payload, "experiments", active_experiments);
 		}
 
-		var _payload_str = json_stringify(_payload);
+		// Compute canonical deduplication key BEFORE attaching volatile recent_path breadcrumbs
+		var _dedup_str = json_stringify(_payload);
 		
-		// Fast deduplication: check last 10 buffered events using cached payload string (0 extra stringifies)
+		// 1) Deduplicate against unsent buffered events
 		var _buf_len = array_length(event_buffer);
-		var _check_start = max(0, _buf_len - 10);
+		var _check_start = max(0, _buf_len - 20);
 		for (var i = _buf_len - 1; i >= _check_start; i--) {
 			var _existing = event_buffer[i];
-			if (_existing.event_name == _name && variable_struct_exists(_existing, "_raw") && _existing._raw == _payload_str) {
+			if (_existing.event_name == _name && variable_struct_exists(_existing, "_raw") && _existing._raw == _dedup_str) {
 				return; // Drop exact duplicate
+			}
+		}
+
+		// 2) Deduplicate against recently sent/accepted events (persists across clear_pending flushes)
+		var _dedup_key = _name + "|" + _dedup_str;
+		var _hist_len = array_length(recent_event_history);
+		for (var i = _hist_len - 1; i >= 0; i--) {
+			var _entry = recent_event_history[i];
+			if (current_time - _entry.time >= dedup_window_ms) {
+				array_delete(recent_event_history, i, 1);
+			} else if (_entry.key == _dedup_key) {
+				_entry.time = current_time; // Refresh sliding window to suppress continuous loop spam
+				return;
+			}
+		}
+
+		array_push(recent_event_history, { key: _dedup_key, time: current_time });
+		if (array_length(recent_event_history) > dedup_history_limit) {
+			array_delete(recent_event_history, 0, 1);
+		}
+
+		// Attach recent movement path only after deduplication passes
+		if (variable_struct_exists(_payload, "scenelytics") && !is_undefined(_track_to_extract)) {
+			var _scene = variable_struct_get(_payload, "scenelytics");
+			var _inst_str = string(_track_to_extract);
+			if (is_struct(_scene) && variable_struct_exists(tracked_paths, _inst_str)) {
+				var _tracker = variable_struct_get(tracked_paths, _inst_str);
+				var _path_copy = [];
+				array_copy(_path_copy, 0, _tracker.path, 0, array_length(_tracker.path));
+				variable_struct_set(_scene, "recent_path", _path_copy);
 			}
 		}
 
@@ -579,22 +612,23 @@ LOGLUDO = {
 			session_id:		session_id,
 			event_name:		_name,
 			payload:		_payload,
-			_raw:			_payload_str
+			_raw:			_dedup_str
 		};
 	
 		array_push(event_buffer, _body);
 	
 		var _is_dev = (GM_build_type == "run" || debug_mode);
 		if (_is_dev || array_length(event_buffer) >= batch_limit) {
-			if (request_id == -1) {
+			if (request_id == -1 && current_time >= retry_after_time) {
 				flush_events();
 			}
 		}
 	},
 
-	flush_events: function() {
+	flush_events: function(_force = false) {
 		var _total = array_length(event_buffer);
 		if (_total == 0 || request_id != -1) return;
+		if (!_force && current_time < retry_after_time) return;
 	
 		last_flush_time = current_time;
 		pending_batch = [];
@@ -617,12 +651,27 @@ LOGLUDO = {
 		ds_map_add(_headers, "Content-Type", "application/json");
 		request_id = http_request(global.logludo_settings.api_url, "POST", _headers, _json);
 		ds_map_destroy(_headers);
+		if (request_id == -1) {
+			mark_flush_failed();
+		}
+	},
+
+	mark_flush_failed: function() {
+		pending_batch = [];
+		request_id = -1;
+		retry_backoff_ms = (retry_backoff_ms <= 0) ? 2000 : min(retry_backoff_ms * 2, 30000);
+		retry_after_time = current_time + retry_backoff_ms;
 	},
 
 	clear_pending: function() {
-		array_delete(event_buffer, 0, array_length(pending_batch));
+		var _del_count = min(array_length(pending_batch), array_length(event_buffer));
+		if (_del_count > 0) {
+			array_delete(event_buffer, 0, _del_count);
+		}
 		pending_batch = [];
 		request_id = -1;
+		retry_after_time = 0;
+		retry_backoff_ms = 0;
 		save_offline(); 
 		if (array_length(event_buffer) >= batch_limit) flush_events();
 	},
