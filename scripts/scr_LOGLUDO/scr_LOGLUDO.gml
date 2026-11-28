@@ -36,6 +36,115 @@ function logludo_get_unix_time() {
 	return _unix;
 }
 
+function logludo_fmt_coord(_val) {
+	var _t = round(_val * 10);
+	if (_t == 0) return "0";
+	var _neg = (_t < 0);
+	var _abs_t = abs(_t);
+	var _whole = _abs_t div 10;
+	var _frac = _abs_t mod 10;
+	var _str = (_frac == 0) ? string(_whole) : (string(_whole) + "." + string(_frac));
+	return _neg ? ("-" + _str) : _str;
+}
+
+function logludo_minify_path(_raw_path, _ax = 0, _ay = 0, _cur_x = undefined, _cur_y = undefined) {
+	if (!is_array(_raw_path)) return "";
+	var _raw_len = array_length(_raw_path);
+	var _pts = [];
+
+	// 1. Offset by anchor and deduplicate stationary points (< 0.75px movement)
+	for (var _i = 0; _i < _raw_len; _i++) {
+		var _p = _raw_path[_i];
+		if (!is_array(_p) || array_length(_p) < 2) continue;
+		var _px = _p[0] - _ax;
+		var _py = _p[1] - _ay;
+		var _plen = array_length(_pts);
+		if (_plen == 0) {
+			array_push(_pts, [_px, _py]);
+		} else {
+			var _prev = _pts[_plen - 1];
+			if (abs(_px - _prev[0]) >= 0.75 || abs(_py - _prev[1]) >= 0.75) {
+				array_push(_pts, [_px, _py]);
+			}
+		}
+	}
+
+	// Ensure final event coordinate is included if it moved since the last sampled step
+	if (!is_undefined(_cur_x) && !is_undefined(_cur_y)) {
+		var _plen = array_length(_pts);
+		if (_plen == 0) {
+			array_push(_pts, [_cur_x, _cur_y]);
+		} else {
+			var _last = _pts[_plen - 1];
+			if (abs(_cur_x - _last[0]) >= 0.75 || abs(_cur_y - _last[1]) >= 0.75) {
+				array_push(_pts, [_cur_x, _cur_y]);
+			}
+		}
+	}
+
+	var _n = array_length(_pts);
+	if (_n < 2) return "";
+
+	// 2. Simplify collinear/near-straight segments via iterative Ramer-Douglas-Peucker (1.5px tolerance)
+	var _keep = array_create(_n, true);
+	if (_n > 2) {
+		for (var _k = 1; _k < _n - 1; _k++) _keep[_k] = false;
+		var _stack = [[0, _n - 1]];
+		var _eps_sq = 2.25;
+		while (array_length(_stack) > 0) {
+			var _seg = array_pop(_stack);
+			var _i0 = _seg[0];
+			var _i1 = _seg[1];
+			if (_i1 - _i0 <= 1) continue;
+			var _x0 = _pts[_i0][0];
+			var _y0 = _pts[_i0][1];
+			var _x1 = _pts[_i1][0];
+			var _y1 = _pts[_i1][1];
+			var _dx = _x1 - _x0;
+			var _dy = _y1 - _y0;
+			var _len_sq = _dx * _dx + _dy * _dy;
+			var _max_d_sq = -1;
+			var _max_idx = -1;
+			for (var _j = _i0 + 1; _j < _i1; _j++) {
+				var _qx = _pts[_j][0];
+				var _qy = _pts[_j][1];
+				var _d_sq;
+				if (_len_sq <= 0.0001) {
+					var _ox = _qx - _x0;
+					var _oy = _qy - _y0;
+					_d_sq = _ox * _ox + _oy * _oy;
+				} else {
+					var _t = ((_qx - _x0) * _dx + (_qy - _y0) * _dy) / _len_sq;
+					if (_t < 0) _t = 0;
+					else if (_t > 1) _t = 1;
+					var _ox = _qx - (_x0 + _t * _dx);
+					var _oy = _qy - (_y0 + _t * _dy);
+					_d_sq = _ox * _ox + _oy * _oy;
+				}
+				if (_d_sq > _max_d_sq) {
+					_max_d_sq = _d_sq;
+					_max_idx = _j;
+				}
+			}
+			if (_max_d_sq > _eps_sq && _max_idx != -1) {
+				_keep[_max_idx] = true;
+				array_push(_stack, [_i0, _max_idx]);
+				array_push(_stack, [_max_idx, _i1]);
+			}
+		}
+	}
+
+	// 3. Encode compact coordinate string "x0,y0;x1,y1;..."
+	var _out = "";
+	for (var _k = 0; _k < _n; _k++) {
+		if (_keep[_k]) {
+			if (_out != "") _out += ";";
+			_out += logludo_fmt_coord(_pts[_k][0]) + "," + logludo_fmt_coord(_pts[_k][1]);
+		}
+	}
+	return _out;
+}
+
 function logludo_cleanup_capture_view(_inst) {
 	if (_inst.capture_surface != -1 && surface_exists(_inst.capture_surface)) {
 		view_surface_id[7] = -1;
@@ -108,6 +217,8 @@ LOGLUDO = {
 	last_flush_time: 0,
 	
 	tracked_paths: {},
+	active_links: {},
+	_link_seq: 0,
 	
 	scenelytics_dev: {
 		game_id: "",
@@ -124,11 +235,35 @@ LOGLUDO = {
 	},
 	
 	track_path: function(_inst, _max_length = 60) {
-		variable_struct_set(tracked_paths, string(_inst), { inst: _inst, path: [], max_len: _max_length });
+		variable_struct_set(tracked_paths, string(_inst), { inst: _inst, path: [], max_len: _max_length, dead_frames: 0 });
 	},
 	
 	stop_tracking_path: function(_inst) {
 		variable_struct_remove(tracked_paths, string(_inst));
+	},
+
+	start_link: function(_scope = "default") {
+		_link_seq += 1;
+		var _key = string(_scope);
+		var _prefix = (_key == "" || _key == "default") ? "l" : _key;
+		var _link_id = _prefix + "_" + string(_link_seq);
+		variable_struct_set(active_links, _key, _link_id);
+		return _link_id;
+	},
+
+	get_link: function(_scope = "default") {
+		var _key = string(_scope);
+		if (variable_struct_exists(active_links, _key)) {
+			return variable_struct_get(active_links, _key);
+		}
+		return undefined;
+	},
+
+	clear_link: function(_scope = "default") {
+		var _key = string(_scope);
+		if (variable_struct_exists(active_links, _key)) {
+			variable_struct_remove(active_links, _key);
+		}
 	},
 	
 	_aggregates: {},
@@ -523,28 +658,62 @@ LOGLUDO = {
 			}
 		}
 		
-		var _has_coords = (variable_struct_exists(_payload, "x") || variable_struct_exists(_payload, "y") || variable_struct_exists(_payload, "endX") || variable_struct_exists(_payload, "endY") || (!is_undefined(_track_to_extract) && instance_exists(_track_to_extract)));
+		var _has_coords = (variable_struct_exists(_payload, "x") || variable_struct_exists(_payload, "y") || variable_struct_exists(_payload, "endX") || variable_struct_exists(_payload, "endY") || (!is_undefined(_track_to_extract) && (instance_exists(_track_to_extract) || variable_struct_exists(tracked_paths, string(_track_to_extract)))));
 		if (_has_coords && !variable_struct_exists(_payload, "scenelytics")) {
 			variable_struct_set(_payload, "scenelytics", {});
 		}
 		
+		var _ax = instance_exists(obj_LOGLUDO) ? obj_LOGLUDO.x : 0;
+		var _ay = instance_exists(obj_LOGLUDO) ? obj_LOGLUDO.y : 0;
+
 		if (variable_struct_exists(_payload, "scenelytics")) {
 			var _scene = variable_struct_get(_payload, "scenelytics");
 			
-			// Move root coords to scenelytics for backward compatibility
+			// Move root coords & link metadata to scenelytics for backward compatibility
 			if (variable_struct_exists(_payload, "x")) { _scene.x = _payload.x; variable_struct_remove(_payload, "x"); }
 			if (variable_struct_exists(_payload, "y")) { _scene.y = _payload.y; variable_struct_remove(_payload, "y"); }
 			if (variable_struct_exists(_payload, "endX")) { _scene.endX = _payload.endX; variable_struct_remove(_payload, "endX"); }
 			if (variable_struct_exists(_payload, "endY")) { _scene.endY = _payload.endY; variable_struct_remove(_payload, "endY"); }
+			if (variable_struct_exists(_payload, "link_id")) { _scene.link_id = _payload.link_id; variable_struct_remove(_payload, "link_id"); }
+			if (variable_struct_exists(_payload, "link_scope")) {
+				if (!variable_struct_exists(_scene, "link_scope")) _scene.link_scope = _payload.link_scope;
+				variable_struct_remove(_payload, "link_scope");
+			}
+
+			if (variable_struct_exists(_scene, "link_scope")) {
+				var _resolved_link = get_link(_scene.link_scope);
+				if (!is_undefined(_resolved_link) && !variable_struct_exists(_scene, "link_id")) {
+					_scene.link_id = _resolved_link;
+				}
+				variable_struct_remove(_scene, "link_scope");
+			}
+
+			if (variable_struct_exists(_scene, "link_id")) {
+				if (is_undefined(_scene.link_id) || string(_scene.link_id) == "") {
+					variable_struct_remove(_scene, "link_id");
+				} else {
+					_scene.link_id = string(_scene.link_id);
+				}
+			}
 			
-			if (!is_undefined(_track_to_extract) && instance_exists(_track_to_extract)) {
-				if (!variable_struct_exists(_scene, "x")) _scene.x = _track_to_extract.x;
-				if (!variable_struct_exists(_scene, "y")) _scene.y = _track_to_extract.y;
+			if (!is_undefined(_track_to_extract)) {
+				if (instance_exists(_track_to_extract)) {
+					if (!variable_struct_exists(_scene, "x")) _scene.x = _track_to_extract.x;
+					if (!variable_struct_exists(_scene, "y")) _scene.y = _track_to_extract.y;
+				} else {
+					var _tstr = string(_track_to_extract);
+					if (variable_struct_exists(tracked_paths, _tstr)) {
+						var _tr = variable_struct_get(tracked_paths, _tstr);
+						var _tr_len = array_length(_tr.path);
+						if (_tr_len > 0) {
+							if (!variable_struct_exists(_scene, "x")) _scene.x = _tr.path[_tr_len - 1][0];
+							if (!variable_struct_exists(_scene, "y")) _scene.y = _tr.path[_tr_len - 1][1];
+						}
+					}
+				}
 			}
 			
 			// Spatial anchor offset & rounding (single pass)
-			var _ax = instance_exists(obj_LOGLUDO) ? obj_LOGLUDO.x : 0;
-			var _ay = instance_exists(obj_LOGLUDO) ? obj_LOGLUDO.y : 0;
 			if (variable_struct_exists(_scene, "x")) _scene.x = round((_scene.x - _ax) * 100) / 100;
 			if (variable_struct_exists(_scene, "y")) _scene.y = round((_scene.y - _ay) * 100) / 100;
 			if (variable_struct_exists(_scene, "endX")) _scene.endX = round((_scene.endX - _ax) * 100) / 100;
@@ -594,15 +763,18 @@ LOGLUDO = {
 			array_delete(recent_event_history, 0, 1);
 		}
 
-		// Attach recent movement path only after deduplication passes
+		// Attach minified recent movement path only after deduplication passes
 		if (variable_struct_exists(_payload, "scenelytics") && !is_undefined(_track_to_extract)) {
 			var _scene = variable_struct_get(_payload, "scenelytics");
 			var _inst_str = string(_track_to_extract);
 			if (is_struct(_scene) && variable_struct_exists(tracked_paths, _inst_str)) {
 				var _tracker = variable_struct_get(tracked_paths, _inst_str);
-				var _path_copy = [];
-				array_copy(_path_copy, 0, _tracker.path, 0, array_length(_tracker.path));
-				variable_struct_set(_scene, "recent_path", _path_copy);
+				var _cur_x = variable_struct_exists(_scene, "x") ? _scene.x : undefined;
+				var _cur_y = variable_struct_exists(_scene, "y") ? _scene.y : undefined;
+				var _minified = logludo_minify_path(_tracker.path, _ax, _ay, _cur_x, _cur_y);
+				if (_minified != "") {
+					variable_struct_set(_scene, "recent_path", _minified);
+				}
 			}
 		}
 

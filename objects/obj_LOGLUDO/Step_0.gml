@@ -263,6 +263,19 @@ if (current_tracked_room != room) {
 	scene_enter_time_ms = current_time;
 	room_timer = 0;
 	room_ping_sent = false;
+	if (variable_global_exists("logludo_sdk")) {
+		LOGLUDO.active_links = {};
+		if (variable_struct_names_count(LOGLUDO.tracked_paths) > 0) {
+			var _tkeys = variable_struct_get_names(LOGLUDO.tracked_paths);
+			for (var _ti = 0; _ti < array_length(_tkeys); _ti++) {
+				var _tk = _tkeys[_ti];
+				var _tr = variable_struct_get(LOGLUDO.tracked_paths, _tk);
+				if (!instance_exists(_tr.inst)) {
+					variable_struct_remove(LOGLUDO.tracked_paths, _tk);
+				}
+			}
+		}
+	}
 }
 room_timer++;
 
@@ -287,14 +300,29 @@ if (variable_global_exists("logludo_sdk") && variable_struct_names_count(LOGLUDO
 		var _k = _keys[i];
 		var _tracker = variable_struct_get(LOGLUDO.tracked_paths, _k);
 		if (instance_exists(_tracker.inst)) {
+			_tracker.dead_frames = 0;
 			var _rx = round(_tracker.inst.x * 100) / 100;
 			var _ry = round(_tracker.inst.y * 100) / 100;
-			array_push(_tracker.path, [_rx, _ry]);
-			if (array_length(_tracker.path) > _tracker.max_len) {
-				array_delete(_tracker.path, 0, 1);
+			var _plen = array_length(_tracker.path);
+			var _should_push = (_plen == 0);
+			if (!_should_push) {
+				var _last = _tracker.path[_plen - 1];
+				if (abs(_rx - _last[0]) >= 0.75 || abs(_ry - _last[1]) >= 0.75) {
+					_should_push = true;
+				}
+			}
+			if (_should_push) {
+				array_push(_tracker.path, [_rx, _ry]);
+				if (_plen + 1 > _tracker.max_len) {
+					array_delete(_tracker.path, 0, 1);
+				}
 			}
 		} else {
-			variable_struct_remove(LOGLUDO.tracked_paths, _k);
+			var _df = variable_struct_exists(_tracker, "dead_frames") ? _tracker.dead_frames + 1 : 1;
+			_tracker.dead_frames = _df;
+			if (_df > 120) {
+				variable_struct_remove(LOGLUDO.tracked_paths, _k);
+			}
 		}
 	}
 }
