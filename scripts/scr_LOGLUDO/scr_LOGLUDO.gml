@@ -167,8 +167,10 @@ LOGLUDO = {
 	initialized: false,
 	session_id: "",
 	is_first_session_today: false,
+	cached_domain: "",
 
 	bucket: 1,
+	device_id: "",
 	days_since_install: 0, 
 
 	session_count: 0,
@@ -206,10 +208,34 @@ LOGLUDO = {
 
 	fetch_experiments: function() {
 		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) return;
-		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(first_open_date);
+		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
+		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(_dev_id);
 		var _headers = ds_map_create();
 		experiment_request_id = http_request(_url, "GET", _headers, "");
 		ds_map_destroy(_headers);
+	},
+
+	_clone_experiment_flags: function() {
+		var _copy = {};
+		if (!is_struct(experiment_flags)) return _copy;
+		var _names = variable_struct_get_names(experiment_flags);
+		for (var i = 0; i < array_length(_names); i++) {
+			var _k = _names[i];
+			variable_struct_set(_copy, _k, variable_struct_get(experiment_flags, _k));
+		}
+		return _copy;
+	},
+
+	_attach_experiment_context: function(_payload) {
+		if (!is_struct(_payload)) return;
+		if (array_length(active_experiments) > 0 && !variable_struct_exists(_payload, "experiments")) {
+			var _exp_copy = [];
+			array_copy(_exp_copy, 0, active_experiments, 0, array_length(active_experiments));
+			variable_struct_set(_payload, "experiments", _exp_copy);
+		}
+		if (is_struct(experiment_flags) && variable_struct_names_count(experiment_flags) > 0 && !variable_struct_exists(_payload, "experiment_flags")) {
+			variable_struct_set(_payload, "experiment_flags", _clone_experiment_flags());
+		}
 	},
 	
 	events_this_second: 0,
@@ -360,6 +386,7 @@ LOGLUDO = {
 		var _device_data = {
 			game_id: global.logludo_settings.game_ID,
 			bucket: bucket,
+			device_id: device_id,
 			install_time: install_time,
 			session_count: session_count,
 			active_mask: active_mask,
@@ -409,6 +436,7 @@ LOGLUDO = {
 					_reset_device_data = true;
 				} else {
 					if (variable_struct_exists(_device_data, "bucket")) bucket = _device_data.bucket;
+					if (variable_struct_exists(_device_data, "device_id") && is_string(_device_data.device_id)) device_id = _device_data.device_id;
 					if (variable_struct_exists(_device_data, "install_time")) install_time = _device_data.install_time;
 					if (variable_struct_exists(_device_data, "session_count")) session_count = _device_data.session_count;
 					if (variable_struct_exists(_device_data, "active_mask")) active_mask = _device_data.active_mask;
@@ -443,12 +471,15 @@ LOGLUDO = {
 		if (_reset_device_data) {
 			bucket = irandom_range(1, 10);
 			first_open_date = _now;
+			device_id = "dev_" + string(_now) + "_" + string(irandom_range(100000, 999999));
 			session_count = 0;
 			active_mask = 0;
 			install_time = _now;
 			is_first_session_today = true;
 			completed_funnel_steps = [];
 			completed_funnel_dropoffs = [];
+		} else if (device_id == "") {
+			device_id = "dev_" + string(first_open_date) + "_" + string(irandom_range(100000, 999999));
 		}
 	
 		// Current session calculations
@@ -724,13 +755,26 @@ LOGLUDO = {
 			}
 		}
 		
-		var _bt = (GM_build_type == "run" || debug_mode) ? "test" : "build";
+		var _bt = (GM_build_type == "run" || debug_mode) ? "run" : "build";
 		variable_struct_set(_payload, "build_type", _bt);
 
-		// Attach active experiments to all outbound payloads
-		if (array_length(active_experiments) > 0 && !variable_struct_exists(_payload, "experiments")) {
-			variable_struct_set(_payload, "experiments", active_experiments);
+		// Attach web hosting domain when running in a browser
+		if (os_browser != browser_not_a_browser) {
+			if (cached_domain == "") {
+				try {
+					var _dom = url_get_domain();
+					if (is_string(_dom) && _dom != "") {
+						cached_domain = _dom;
+					}
+				} catch (e) {}
+			}
+			if (cached_domain != "" && !variable_struct_exists(_payload, "domain")) {
+				variable_struct_set(_payload, "domain", cached_domain);
+			}
 		}
+
+		// Attach active experiments & variant flags (true=experiment, false=control) to all outbound payloads
+		_attach_experiment_context(_payload);
 
 		// Compute canonical deduplication key BEFORE attaching volatile recent_path breadcrumbs
 		var _dedup_str = json_stringify(_payload);

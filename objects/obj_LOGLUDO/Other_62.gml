@@ -49,6 +49,13 @@ else if (_id == LOGLUDO.experiment_request_id) {
 				if (variable_struct_exists(_exp_data, "flags") && is_struct(_exp_data.flags)) {
 					LOGLUDO.experiment_flags = _exp_data.flags;
 				}
+				// Backfill experiment_flags onto any buffered events queued before server flags arrived
+				for (var _bi = 0; _bi < array_length(LOGLUDO.event_buffer); _bi++) {
+					var _buffered = LOGLUDO.event_buffer[_bi];
+					if (is_struct(_buffered) && variable_struct_exists(_buffered, "payload") && is_struct(_buffered.payload)) {
+						LOGLUDO._attach_experiment_context(_buffered.payload);
+					}
+				}
 				logludo_file_write_all("logludo_experiments.json", _result_str);
 				show_debug_message(">> LOGLUDO: Experiments loaded (" + string(array_length(LOGLUDO.active_experiments)) + " active)");
 			}

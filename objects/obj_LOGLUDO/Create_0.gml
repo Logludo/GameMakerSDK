@@ -83,14 +83,15 @@ if ((GM_build_type == "run" || debug_mode) && LOGLUDO.capture_queue.active) {
 
 // Convert platform enums to standard strings for the dashboard targets
 var _platform_string = "Unknown";
+var _client_type_string = "Unknown";
 switch(os_type) {
-	case os_windows: _platform_string = "Windows"; break;
-	case os_ios:     _platform_string = "iOS"; break;
-	case os_android: _platform_string = "Android"; break;
-	case os_macosx:  _platform_string = "macOS"; break;
-	case os_linux:   _platform_string = "Linux"; break;
-	case os_browser: _platform_string = "Web"; break;
-	case os_gxgames: _platform_string = "GX.games"; break;
+	case os_windows: _platform_string = "Windows";  _client_type_string = "Desktop"; break;
+	case os_ios:     _platform_string = "iOS";      _client_type_string = "Mobile";  break;
+	case os_android: _platform_string = "Android";  _client_type_string = "Mobile";  break;
+	case os_macosx:  _platform_string = "macOS";    _client_type_string = "Desktop"; break;
+	case os_linux:   _platform_string = "Linux";    _client_type_string = "Desktop"; break;
+	case os_browser: _platform_string = "Web";      _client_type_string = "Web";     break;
+	case os_gxgames: _platform_string = "GX.games"; _client_type_string = "Web";     break;
 }
 
 // --- DEVICE MODEL EXTRACTION ---
@@ -122,6 +123,7 @@ if (_info != -1) {
 LOGLUDO.send_event("session_start", {
 	app_version: GM_version,
 	platform: _platform_string,
+	client_type: _client_type_string,
 	device_model: _device_string,
 	days_since_install: LOGLUDO.days_since_install, 
 	test_bucket: LOGLUDO.bucket,
