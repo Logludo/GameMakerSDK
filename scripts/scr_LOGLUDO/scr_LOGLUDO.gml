@@ -195,9 +195,16 @@ LOGLUDO = {
 	active_experiments: [],
 	experiment_flags: {},
 	experiment_request_id: -1,
+	experiments_loaded: false,
+
+	is_experiments_ready: function() {
+		if (!initialized) init();
+		return experiments_loaded;
+	},
 
 	experiment: function(_name, _default_val = false) {
-		if (variable_struct_exists(experiment_flags, _name)) {
+		if (!initialized) init();
+		if (is_struct(experiment_flags) && variable_struct_exists(experiment_flags, _name)) {
 			return variable_struct_get(experiment_flags, _name);
 		}
 		for (var i = 0; i < array_length(active_experiments); i++) {
@@ -207,12 +214,18 @@ LOGLUDO = {
 	},
 
 	fetch_experiments: function() {
-		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) return;
+		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) {
+			experiments_loaded = true;
+			return;
+		}
 		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
 		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(_dev_id);
 		var _headers = ds_map_create();
 		experiment_request_id = http_request(_url, "GET", _headers, "");
 		ds_map_destroy(_headers);
+		if (experiment_request_id == -1) {
+			experiments_loaded = true;
+		}
 	},
 
 	_clone_experiment_flags: function() {
@@ -511,6 +524,7 @@ LOGLUDO = {
 					if (variable_struct_exists(_saved_exp, "flags") && is_struct(_saved_exp.flags)) {
 						experiment_flags = _saved_exp.flags;
 					}
+					experiments_loaded = true;
 				}
 			} catch(e) {}
 		}
