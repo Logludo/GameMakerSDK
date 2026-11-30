@@ -196,13 +196,62 @@ LOGLUDO = {
 	experiment_flags: {},
 	experiment_request_id: -1,
 	experiments_loaded: false,
+	default_experiment_percentage: 50,
+	_experiment_ready_callbacks: [],
+	_experiment_warned: {},
 
 	is_experiments_ready: function() {
 		if (!initialized) init();
 		return experiments_loaded;
 	},
 
-	experiment: function(_name, _default_val = false) {
+	_hash_experiment_bucket: function(_name) {
+		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
+		var _seed = string(_dev_id) + ":" + string(_name);
+		var _hash = int64(0);
+		var _len = string_length(_seed);
+		for (var _i = 1; _i <= _len; _i++) {
+			var _code = int64(ord(string_char_at(_seed, _i)));
+			_hash = ((_hash * int64(31)) + _code) & int64($FFFFFFFF);
+			if (_hash >= int64($80000000)) {
+				_hash -= int64($100000000);
+			}
+		}
+		return abs(_hash) mod 100;
+	},
+
+	_flush_experiment_callbacks: function() {
+		if (!is_array(_experiment_ready_callbacks) || array_length(_experiment_ready_callbacks) == 0) return;
+		var _cbs = _experiment_ready_callbacks;
+		_experiment_ready_callbacks = [];
+		for (var i = 0; i < array_length(_cbs); i++) {
+			var _cb = _cbs[i];
+			if (is_callable(_cb)) {
+				_cb();
+			}
+		}
+	},
+
+	when_experiments_ready: function(_callback, _timeout_ms = 1500) {
+		if (!is_callable(_callback)) return;
+		if (!initialized) init();
+		if (experiments_loaded) {
+			_callback();
+			return;
+		}
+		array_push(_experiment_ready_callbacks, _callback);
+		if (_timeout_ms > 0) {
+			var _ts = time_source_create(time_source_global, max(0.05, _timeout_ms / 1000), time_source_units_seconds, function() {
+				if (variable_global_exists("logludo_sdk")) {
+					LOGLUDO.experiments_loaded = true;
+					LOGLUDO._flush_experiment_callbacks();
+				}
+			});
+			time_source_start(_ts);
+		}
+	},
+
+	experiment: function(_name, _default_or_pct = undefined, _fallback_pct = undefined) {
 		if (!initialized) init();
 		if (is_struct(experiment_flags) && variable_struct_exists(experiment_flags, _name)) {
 			return variable_struct_get(experiment_flags, _name);
@@ -210,12 +259,53 @@ LOGLUDO = {
 		for (var i = 0; i < array_length(active_experiments); i++) {
 			if (active_experiments[i] == _name) return true;
 		}
-		return _default_val;
+
+		// Determine explicit boolean fallback and optional default percentage if server flags haven't arrived yet
+		var _explicit_default = is_bool(_default_or_pct) ? _default_or_pct : false;
+		var _pct_to_use = undefined;
+		if (!is_undefined(_fallback_pct) && is_numeric(_fallback_pct)) {
+			_pct_to_use = clamp(_fallback_pct, 0, 100);
+		} else if (!is_undefined(_default_or_pct) && !is_bool(_default_or_pct) && is_numeric(_default_or_pct)) {
+			_pct_to_use = clamp(_default_or_pct, 0, 100);
+		} else if (is_undefined(_default_or_pct)) {
+			_pct_to_use = clamp(default_experiment_percentage, 0, 100);
+		}
+
+		if (!experiments_loaded && !is_undefined(_pct_to_use)) {
+			var _bucket_val = _hash_experiment_bucket(_name);
+			var _assigned = (_pct_to_use >= 100) ? true : ((_pct_to_use <= 0) ? false : (_bucket_val < _pct_to_use));
+
+			// Lock the fallback decision into session state so repeated calls and outbound events match what the player saw
+			if (!is_struct(experiment_flags)) experiment_flags = {};
+			variable_struct_set(experiment_flags, _name, _assigned);
+			if (_assigned && !_has_item(active_experiments, _name)) {
+				array_push(active_experiments, _name);
+			}
+
+			if (GM_build_type == "run" || debug_mode) {
+				if (!is_struct(_experiment_warned) || !variable_struct_exists(_experiment_warned, _name)) {
+					if (!is_struct(_experiment_warned)) _experiment_warned = {};
+					variable_struct_set(_experiment_warned, _name, true);
+					show_debug_message(">> LOGLUDO: experiment(\"" + string(_name) + "\") assigned locally at " + string(_pct_to_use) + "% default (" + (_assigned ? "experiment/true" : "control/false") + ") while awaiting server flags.");
+				}
+			}
+			return _assigned;
+		}
+
+		if (!experiments_loaded && (GM_build_type == "run" || debug_mode)) {
+			if (!is_struct(_experiment_warned) || !variable_struct_exists(_experiment_warned, _name)) {
+				if (!is_struct(_experiment_warned)) _experiment_warned = {};
+				variable_struct_set(_experiment_warned, _name, true);
+				show_debug_message(">> LOGLUDO WARNING: experiment(\"" + string(_name) + "\") called before server experiments loaded; returning default (" + string(_explicit_default) + ").");
+			}
+		}
+		return _explicit_default;
 	},
 
 	fetch_experiments: function() {
 		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) {
 			experiments_loaded = true;
+			_flush_experiment_callbacks();
 			return;
 		}
 		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
@@ -225,6 +315,7 @@ LOGLUDO = {
 		ds_map_destroy(_headers);
 		if (experiment_request_id == -1) {
 			experiments_loaded = true;
+			_flush_experiment_callbacks();
 		}
 	},
 
@@ -484,7 +575,7 @@ LOGLUDO = {
 		if (_reset_device_data) {
 			bucket = irandom_range(1, 10);
 			first_open_date = _now;
-			device_id = "dev_" + string(_now) + "_" + string(irandom_range(100000, 999999));
+			device_id = "dev_" + string(_now) + "_" + string(irandom_range(100000, 999999)) + "_" + string(get_timer());
 			session_count = 0;
 			active_mask = 0;
 			install_time = _now;
@@ -492,7 +583,7 @@ LOGLUDO = {
 			completed_funnel_steps = [];
 			completed_funnel_dropoffs = [];
 		} else if (device_id == "") {
-			device_id = "dev_" + string(first_open_date) + "_" + string(irandom_range(100000, 999999));
+			device_id = "dev_" + string(first_open_date) + "_" + string(irandom_range(100000, 999999)) + "_" + string(get_timer());
 		}
 	
 		// Current session calculations

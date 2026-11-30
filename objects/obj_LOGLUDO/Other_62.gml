@@ -84,5 +84,15 @@ else if (variable_struct_exists(LOGLUDO, "experiment_request_id") && _id == LOGL
 	if (variable_struct_exists(LOGLUDO, "experiments_loaded")) {
 		LOGLUDO.experiments_loaded = true;
 	}
+	if (variable_struct_exists(LOGLUDO, "_experiment_ready_callbacks") && is_array(LOGLUDO._experiment_ready_callbacks) && array_length(LOGLUDO._experiment_ready_callbacks) > 0) {
+		var _cbs = LOGLUDO._experiment_ready_callbacks;
+		LOGLUDO._experiment_ready_callbacks = [];
+		for (var _ci = 0; _ci < array_length(_cbs); _ci++) {
+			var _cb = _cbs[_ci];
+			if (is_callable(_cb)) {
+				_cb();
+			}
+		}
+	}
 	LOGLUDO.experiment_request_id = -1;
 }
