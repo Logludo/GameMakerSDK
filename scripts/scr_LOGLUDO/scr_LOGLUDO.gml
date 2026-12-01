@@ -232,7 +232,7 @@ LOGLUDO = {
 		}
 	},
 
-	when_experiments_ready: function(_callback, _timeout_ms = 1500) {
+	when_experiments_ready: function(_callback, _timeout_ms = 500) {
 		if (!is_callable(_callback)) return;
 		if (!initialized) init();
 		if (experiments_loaded) {
@@ -243,7 +243,7 @@ LOGLUDO = {
 		if (_timeout_ms > 0) {
 			var _ts = time_source_create(time_source_global, max(0.05, _timeout_ms / 1000), time_source_units_seconds, function() {
 				if (variable_global_exists("logludo_sdk")) {
-					LOGLUDO.experiments_loaded = true;
+					// Keep experiments_loaded false if HTTP still hasn't returned so callbacks get default-% fallback
 					LOGLUDO._flush_experiment_callbacks();
 				}
 			});
