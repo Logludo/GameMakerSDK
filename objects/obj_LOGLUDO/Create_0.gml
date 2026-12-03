@@ -6,25 +6,48 @@
 * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
 */
 
-// Singleton Check: Prevent multiple obj_LOGLUDO instances if manually placed in rooms
-if (instance_number(object_index) > 1) {
-    instance_destroy();
-    exit;
+// Name Guard: Refuse to run if the controller object was renamed from obj_LOGLUDO
+if (object_get_name(object_index) != "obj_LOGLUDO") {
+	var _actual_name = object_get_name(object_index);
+	show_debug_message(">> LOGLUDO ERROR: Controller object was renamed to '" + _actual_name + "'. It MUST remain named 'obj_LOGLUDO'. Refusing to run.");
+	if (logludo_is_dev()) {
+		show_message("LOGLUDO SDK WARNING\n\nController object was renamed to '" + _actual_name + "'.\nPlease rename it back to 'obj_LOGLUDO'.\n\nThe LogLudo SDK will not run until this is fixed.");
+	}
+	__logludo_disabled = true;
+	if (variable_global_exists("logludo_sdk")) {
+		LOGLUDO._disabled = true;
+	}
+	instance_destroy();
+	exit;
 }
 
-// --- DEBUG: PRINT PATH TO LOCAL DATA ---
-show_debug_message(">> LOGLUDO: Local data path is " + game_save_id);
-// -----------------------------------------------------
-show_debug_message(">> LOGLUDO: Controller initialized!");
+// Singleton Check: Prevent multiple obj_LOGLUDO instances if manually placed in rooms
+if (instance_number(object_index) > 1) {
+	__logludo_disabled = true;
+	instance_destroy();
+	exit;
+}
 
-LOGLUDO.init(); // Load offline events & prepare identity tracks!
+__logludo_disabled = false;
+LOGLUDO._controller_inst = id;
+LOGLUDO.init();
+if (LOGLUDO._disabled) {
+	__logludo_disabled = true;
+	instance_destroy();
+	exit;
+}
 
-// Setup for room performance pings & scene duration tracking
+if (logludo_is_dev()) {
+	show_debug_message(">> LOGLUDO: Local data path is " + game_save_id);
+	show_debug_message(">> LOGLUDO: Controller initialized!");
+}
+
+// Room & lifecycle tracking state
 current_tracked_room = room;
 current_scene_name = room_exists(room) ? room_get_name(room) : "unknown";
 scene_enter_time_ms = current_time;
-room_timer = 0;
 room_ping_sent = false;
+was_paused = false;
 
 // Full Room Capture State
 capture_state = 0;
@@ -42,7 +65,6 @@ view_camera[7] = -1;
 
 // Auto-Capture Sequence State
 auto_capture_mode = false;
-auto_capture_original_room = -1;
 auto_capture_timer = 0;
 auto_capture_redirect_hops = 0;
 auto_capture_restart_pending = false;
@@ -54,12 +76,12 @@ if (_crash_str != "") {
 	try {
 		var _crash_data = json_parse(_crash_str);
 		LOGLUDO.send_event("error", _crash_data);
-	} catch(e) {}
+	} catch (e) {}
 	file_delete("logludo_crash.json");
 }
 
 // Resume SceneLytics Full-Game Capture if interrupted by a room crash
-if ((GM_build_type == "run" || debug_mode) && LOGLUDO.capture_queue.active) {
+if (logludo_is_dev() && LOGLUDO.capture_queue.active) {
 	if (LOGLUDO.capture_queue.attempting_room != "") {
 		show_debug_message(">> LOGLUDO: Previous capture attempt on room '" + LOGLUDO.capture_queue.attempting_room + "' did not complete. Skipping...");
 		LOGLUDO.mark_capture_room_skipped(LOGLUDO.capture_queue.attempting_room);
@@ -82,24 +104,30 @@ if ((GM_build_type == "run" || debug_mode) && LOGLUDO.capture_queue.active) {
 }
 
 // Convert platform enums to standard strings for the dashboard targets
-var _platform_string = "Unknown";
+var _os_string = "Unknown";
 var _client_type_string = "Unknown";
-switch(os_type) {
-	case os_windows: _platform_string = "Windows";  _client_type_string = "Desktop"; break;
-	case os_ios:     _platform_string = "iOS";      _client_type_string = "Mobile";  break;
-	case os_android: _platform_string = "Android";  _client_type_string = "Mobile";  break;
-	case os_macosx:  _platform_string = "macOS";    _client_type_string = "Desktop"; break;
-	case os_linux:   _platform_string = "Linux";    _client_type_string = "Desktop"; break;
-	case os_browser: _platform_string = "Web";      _client_type_string = "Web";     break;
-	case os_gxgames: _platform_string = "GX.games"; _client_type_string = "Web";     break;
+switch (os_type) {
+	case os_windows: _os_string = "Windows";  _client_type_string = "Desktop"; break;
+	case os_ios:     _os_string = "iOS";      _client_type_string = "Mobile";  break;
+	case os_android: _os_string = "Android";  _client_type_string = "Mobile";  break;
+	case os_macosx:  _os_string = "macOS";    _client_type_string = "Desktop"; break;
+	case os_linux:   _os_string = "Linux";    _client_type_string = "Desktop"; break;
+	case os_browser: _os_string = "Web";      _client_type_string = "Web";     break;
+	case os_gxgames: _os_string = "GX.games"; _client_type_string = "Web";     break;
+}
+
+// Browser/HTML5 builds on phones or desktops must report as Web rather than native iOS/Android/Desktop
+var _platform_string = _os_string;
+if (logludo_is_web()) {
+	_platform_string = (os_type == os_gxgames) ? "GX.games" : "Web";
+	_client_type_string = "Web";
 }
 
 // --- DEVICE MODEL EXTRACTION ---
 var _device_string = "Unknown";
 var _info = os_get_info();
-
-if (_info != -1) {
-	switch(os_type) {
+if (_info != -1 && ds_exists(_info, ds_type_map)) {
+	switch (os_type) {
 		case os_windows:
 			if (ds_map_exists(_info, "video_adapter_description")) _device_string = _info[? "video_adapter_description"];
 			break;
@@ -114,9 +142,19 @@ if (_info != -1) {
 			if (ds_map_exists(_info, "gl_renderer_string")) _device_string = _info[? "gl_renderer_string"];
 			break;
 	}
-	
-	// CRITICAL: Destroy the map to prevent a memory leak!
 	ds_map_destroy(_info);
+}
+
+if (_device_string == "Unknown" && os_browser != browser_not_a_browser) {
+	switch (os_browser) {
+		case browser_chrome:        _device_string = "Chrome";        break;
+		case browser_firefox:       _device_string = "Firefox";       break;
+		case browser_safari:        _device_string = "Safari";        break;
+		case browser_safari_mobile: _device_string = "Mobile Safari"; break;
+		case browser_edge:          _device_string = "Edge";          break;
+		case browser_opera:         _device_string = "Opera";         break;
+		case browser_ie:            _device_string = "IE";            break;
+	}
 }
 
 // Fire Session Start with loaded cohort variables
@@ -124,11 +162,17 @@ LOGLUDO.send_event("session_start", {
 	app_version: GM_version,
 	platform: _platform_string,
 	client_type: _client_type_string,
+	os_info: _os_string,
 	device_model: _device_string,
-	days_since_install: LOGLUDO.days_since_install, 
+	days_since_install: LOGLUDO.days_since_install,
 	test_bucket: LOGLUDO.bucket,
 	session_count: LOGLUDO.session_count,
 	active_mask: LOGLUDO.active_mask,
 	first_open_date: LOGLUDO.first_open_date,
 	is_first_session_today: LOGLUDO.is_first_session_today
 });
+
+if (LOGLUDO._flush_next_room_entry || LOGLUDO.auto_flush_on_room_entry) {
+	LOGLUDO._flush_next_room_entry = false;
+	LOGLUDO.flush_events(false);
+}

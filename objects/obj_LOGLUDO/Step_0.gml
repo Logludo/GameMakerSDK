@@ -1,7 +1,11 @@
-/// @desc Room Performance Pings & SceneLytics Hotkeys (F9 / F10)
+/// @desc Room Performance Pings, Path Sampling, Lifecycle Flush, & SceneLytics Hotkeys (F9 / F10)
+if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
+if (!variable_global_exists("logludo_sdk") || LOGLUDO._disabled) exit;
+
+LOGLUDO._frame++;
 
 // --- SceneLytics Manual Captures (DEV ONLY: RUN FROM IDE / DEBUG ONLY) ---
-if (GM_build_type == "run" || debug_mode) {
+if (logludo_is_dev()) {
 	// F10: Full Game Capture (DEV ONLY - Walks through all rooms sequentially)
 	if (keyboard_check_pressed(vk_f10) || string_pos("recapture", string_lower(keyboard_string)) != 0) {
 		keyboard_string = "";
@@ -10,9 +14,6 @@ if (GM_build_type == "run" || debug_mode) {
 			show_debug_message(">> --------------------------------------------------");
 			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING FULL GAME");
 			show_debug_message(">> --------------------------------------------------");
-			LOGLUDO.scenelytics_dev.captured_rooms = [];
-			LOGLUDO.scenelytics_dev.last_capture_time = 0;
-			LOGLUDO.save_scenelytics_dev();
 
 			LOGLUDO.capture_queue.active = true;
 			LOGLUDO.capture_queue.completed_rooms = [];
@@ -21,7 +22,6 @@ if (GM_build_type == "run" || debug_mode) {
 			LOGLUDO.save_capture_queue();
 
 			auto_capture_mode = true;
-			auto_capture_original_room = room;
 			auto_capture_timer = 0;
 			auto_capture_redirect_hops = 0;
 			room_goto(room_first);
@@ -50,7 +50,7 @@ if (GM_build_type == "run" || debug_mode) {
 			capture_state = 1;
 		}
 	}
-	
+
 	// F10 Room Initialization (when auto_capture_mode is active)
 	if (auto_capture_mode) {
 		if (auto_capture_redirect_hops > 30) {
@@ -63,11 +63,10 @@ if (GM_build_type == "run" || debug_mode) {
 				logludo_cleanup_capture_view(id);
 				capture_state = 0;
 			}
-			auto_capture_timer = 3; // Force advance to next uncaptured room
+			auto_capture_timer = 3;
 		} else {
 			auto_capture_timer++;
 
-			// Wait 2 frames for drawing to stabilize in the new room
 			if (auto_capture_timer == 2 && capture_state == 0) {
 				var _room_name = room_get_name(room);
 				var _expected_room = LOGLUDO.capture_queue.attempting_room;
@@ -95,20 +94,19 @@ if (GM_build_type == "run" || debug_mode) {
 					capture_prev_view_visible_7 = view_visible[7];
 
 					show_debug_message(">> LOGLUDO: Capturing room '" + _room_name + "' (" + string(capture_cols) + "x" + string(capture_rows) + " tiles)...");
-					capture_state = 1; // Trigger tile capture state machine
+					capture_state = 1;
 				}
 			}
 		}
 	}
-	
+
 	// Tile Capture State Machine (Executes for F9 single-room or F10 multi-room)
 	if (capture_state == 1) {
-		// Set up camera for current tile
 		var _cx = capture_tx * capture_tile_size;
 		var _cy = capture_ty * capture_tile_size;
 		var _cw = min(capture_tile_size, room_width - _cx);
 		var _ch = min(capture_tile_size, room_height - _cy);
-		
+
 		capture_surface = surface_create(_cw, _ch);
 		view_enabled = true;
 		if (!capture_prev_view_enabled) {
@@ -122,10 +120,10 @@ if (GM_build_type == "run" || debug_mode) {
 		}
 		view_camera[7] = camera_create_view(_cx, _cy, _cw, _ch);
 		view_surface_id[7] = capture_surface;
-		
-		capture_state = 2; // Wait for draw
+
+		capture_state = 2;
 	} else if (capture_state == 2) {
-		capture_state = 3; // Wait one more frame for pipeline to clear
+		capture_state = 3;
 	} else if (capture_state == 3) {
 		if (auto_capture_mode && room_get_name(room) != capture_room_name) {
 			logludo_cleanup_capture_view(id);
@@ -138,12 +136,12 @@ if (GM_build_type == "run" || debug_mode) {
 			var _fname = "logludo_temp_capture_" + string(capture_tx) + "_" + string(capture_ty) + ".png";
 			if (surface_exists(capture_surface)) {
 				surface_save(capture_surface, _fname);
-				
+
 				if (file_exists(_fname)) {
 					var _buff = buffer_load(_fname);
 					var _b64 = buffer_base64_encode(_buff, 0, buffer_get_size(_buff));
 					buffer_delete(_buff);
-					
+
 					LOGLUDO.send_room_capture_tile(capture_room_name, _b64, capture_tx, capture_ty);
 					file_delete(_fname);
 				}
@@ -151,46 +149,29 @@ if (GM_build_type == "run" || debug_mode) {
 				surface_free(capture_surface);
 				capture_surface = -1;
 			}
-			
-			// Move to next tile
+
 			capture_tx++;
 			if (capture_tx >= capture_cols) {
 				capture_tx = 0;
 				capture_ty++;
 			}
-			
+
 			if (capture_ty >= capture_rows) {
-				// Finished all tiles!
 				LOGLUDO.send_room_manifest(capture_room_name, room_width, room_height, capture_tile_size, capture_cols, capture_rows);
-				
-				// Clean up view 7 and restore original view settings
 				logludo_cleanup_capture_view(id);
-				
-				// Record room as successfully captured
-				var _already_captured = false;
-				for (var i = 0; i < array_length(LOGLUDO.scenelytics_dev.captured_rooms); i++) {
-					if (LOGLUDO.scenelytics_dev.captured_rooms[i] == capture_room_name) {
-						_already_captured = true;
-						break;
-					}
-				}
-				if (!_already_captured) {
-					array_push(LOGLUDO.scenelytics_dev.captured_rooms, capture_room_name);
-					LOGLUDO.save_scenelytics_dev();
-				}
+
 				if (auto_capture_mode) {
 					LOGLUDO.mark_capture_room_completed(capture_room_name);
 				}
-				
+
 				capture_state = 0;
 				show_debug_message(">> LOGLUDO: Room '" + capture_room_name + "' capture complete!");
 			} else {
-				// Back to state 1 for the next tile
 				capture_state = 1;
 			}
 		}
 	}
-	
+
 	// F10 Room Traversal & Advance
 	if (auto_capture_mode) {
 		if (capture_state == 0 && auto_capture_timer > 2) {
@@ -204,14 +185,10 @@ if (GM_build_type == "run" || debug_mode) {
 				LOGLUDO.save_capture_queue();
 				room_goto(_next);
 			} else {
-				// Finished all rooms in the game!
 				auto_capture_mode = false;
 				LOGLUDO.capture_queue.active = false;
 				LOGLUDO.capture_queue.attempting_room = "";
 				LOGLUDO.save_capture_queue();
-
-				LOGLUDO.scenelytics_dev.last_capture_time = logludo_get_unix_time();
-				LOGLUDO.save_scenelytics_dev();
 
 				var _skipped_count = array_length(LOGLUDO.capture_queue.skipped_rooms);
 				if (_skipped_count > 0) {
@@ -219,15 +196,14 @@ if (GM_build_type == "run" || debug_mode) {
 				} else {
 					show_debug_message(">> LOGLUDO: All rooms captured! Finalizing uploads...");
 				}
-				
+
 				auto_capture_restart_pending = true;
 				auto_capture_restart_timer = 0;
 			}
 		}
-		
-		exit; // Skip gameplay logic while capturing
+		exit;
 	}
-	
+
 	// Pending restart after F10 uploads finish
 	if (auto_capture_restart_pending) {
 		auto_capture_restart_timer++;
@@ -240,108 +216,67 @@ if (GM_build_type == "run" || debug_mode) {
 		exit;
 	}
 }
-// ----------------------------------------
 
-
-// 1. Did the player change rooms? Emit time spent in the previous scene, then reset!
+// 1. Safety fallback in case room changed without Other_4 firing
+if (LOGLUDO._last_room_entered == -1) {
+	LOGLUDO._last_room_entered = room;
+}
 if (current_tracked_room != room) {
-	var _prev_scene = variable_instance_exists(id, "current_scene_name") ? current_scene_name : "";
-	var _scene_elapsed_s = variable_instance_exists(id, "scene_enter_time_ms")
-		? max(0, round((current_time - scene_enter_time_ms) / 100) / 10)
-		: 0;
-	if (_prev_scene != "" && _scene_elapsed_s >= 0.2) {
-		LOGLUDO.send_action("gameplay", "scene_exit", {
-			room_name: _prev_scene,
-			scene_name: _prev_scene,
-			next_scene: room_exists(room) ? room_get_name(room) : "unknown",
-			duration_seconds: _scene_elapsed_s,
-			is_session_exit: false
-		});
-	}
-	current_tracked_room = room;
-	current_scene_name = room_exists(room) ? room_get_name(room) : "unknown";
-	scene_enter_time_ms = current_time;
-	room_timer = 0;
-	room_ping_sent = false;
-	if (variable_global_exists("logludo_sdk")) {
-		LOGLUDO.active_links = {};
-		if (variable_struct_names_count(LOGLUDO.tracked_paths) > 0) {
-			var _tkeys = variable_struct_get_names(LOGLUDO.tracked_paths);
-			for (var _ti = 0; _ti < array_length(_tkeys); _ti++) {
-				var _tk = _tkeys[_ti];
-				var _tr = variable_struct_get(LOGLUDO.tracked_paths, _tk);
-				if (!instance_exists(_tr.inst)) {
-					variable_struct_remove(LOGLUDO.tracked_paths, _tk);
-				}
-			}
-		}
-	}
-}
-room_timer++;
-
-// 2. Room performance ping (after 10 seconds)
-if (!room_ping_sent) {
-	// 10 seconds (using dynamic game speed so it scales properly)
-	if (room_timer >= (10 * game_get_speed(gamespeed_fps))) {
-		// --- SEND PAYLOAD ---
-		LOGLUDO.send_action("performance", "ping", {
-			average_fps: round(fps_real),
-			current_scene: room_get_name(room)
-		});
-		room_ping_sent = true;
-	}
+	LOGLUDO._on_room_enter(id);
 }
 
-// 3. Update Tracked Paths for Scenelytics
-if (variable_global_exists("logludo_sdk") && variable_struct_names_count(LOGLUDO.tracked_paths) > 0) {
+// 2. Room performance ping (after 10 seconds in room)
+if (!room_ping_sent && (current_time - scene_enter_time_ms) >= 10000) {
+	LOGLUDO.send_action("performance", "ping", {
+		average_fps: round(fps_real),
+		current_scene: current_scene_name
+	});
+	room_ping_sent = true;
+}
+
+// 3. Update Tracked Paths for Scenelytics (amortized array trimming)
+if (variable_struct_names_count(LOGLUDO.tracked_paths) > 0) {
 	var _keys = variable_struct_get_names(LOGLUDO.tracked_paths);
 	var _len = array_length(_keys);
-	for(var i = 0; i < _len; i++) {
+	for (var i = 0; i < _len; i++) {
 		var _k = _keys[i];
 		var _tracker = variable_struct_get(LOGLUDO.tracked_paths, _k);
 		if (instance_exists(_tracker.inst)) {
 			_tracker.dead_frames = 0;
 			var _rx = round(_tracker.inst.x * 100) / 100;
 			var _ry = round(_tracker.inst.y * 100) / 100;
-			var _plen = array_length(_tracker.path);
-			var _should_push = (_plen == 0);
-			if (!_should_push) {
-				var _last = _tracker.path[_plen - 1];
-				if (abs(_rx - _last[0]) >= 0.75 || abs(_ry - _last[1]) >= 0.75) {
-					_should_push = true;
-				}
-			}
-			if (_should_push) {
+			if (is_undefined(_tracker.last_x) || abs(_rx - _tracker.last_x) >= 0.75 || abs(_ry - _tracker.last_y) >= 0.75) {
+				_tracker.last_x = _rx;
+				_tracker.last_y = _ry;
 				array_push(_tracker.path, [_rx, _ry]);
-				if (_plen + 1 > _tracker.max_len) {
-					array_delete(_tracker.path, 0, 1);
+				var _plen = array_length(_tracker.path);
+				if (_plen >= _tracker.max_len * 2) {
+					array_delete(_tracker.path, 0, _plen - _tracker.max_len);
 				}
 			}
 		} else {
-			var _df = variable_struct_exists(_tracker, "dead_frames") ? _tracker.dead_frames + 1 : 1;
-			_tracker.dead_frames = _df;
-			if (_df > 120) {
+			_tracker.dead_frames += 1;
+			if (_tracker.dead_frames > 120) {
 				variable_struct_remove(LOGLUDO.tracked_paths, _k);
 			}
 		}
 	}
 }
 
-// 4. Application Lifecycle & Timeout Threshold
-if (variable_global_exists("logludo_sdk")) {
-	// Timeout Threshold: 2 seconds in dev/run mode, 60 seconds in release
-	var _flush_interval = (GM_build_type == "run" || debug_mode) ? 2000 : 60000;
-	if (current_time - LOGLUDO.last_flush_time > _flush_interval) {
-		if (array_length(LOGLUDO.event_buffer) > 0 && LOGLUDO.request_id == -1) {
-			LOGLUDO.flush_events();
-		}
-	}
-	
-	// Backgrounding (Lifecycle)
-	if (os_is_paused()) {
-		if (array_length(LOGLUDO.event_buffer) > 0 && LOGLUDO.request_id == -1) {
-			LOGLUDO.save_offline();
-			LOGLUDO.flush_events();
-		}
+// 4. Application Lifecycle & Periodic Flush
+// 2s in dev/run, 5s on HTML5/Web release, 60s on native release
+var _flush_interval = logludo_is_dev() ? 2000 : (LOGLUDO.is_web ? 5000 : 60000);
+if (current_time - LOGLUDO.last_flush_time >= _flush_interval) {
+	if (array_length(LOGLUDO.event_buffer) > 0 && LOGLUDO.request_id == -1) {
+		LOGLUDO.flush_events();
 	}
 }
+
+var _paused = os_is_paused();
+if (_paused && !was_paused) {
+	if (array_length(LOGLUDO.event_buffer) > 0) {
+		LOGLUDO.save_offline();
+		LOGLUDO.flush_events();
+	}
+}
+was_paused = _paused;

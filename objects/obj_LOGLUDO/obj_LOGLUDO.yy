@@ -13,8 +13,8 @@
   "name":"obj_LOGLUDO",
   "overriddenProperties":[],
   "parent":{
-    "name":"Logludo SDK",
-    "path":"Logludo SDK.yyp",
+    "name":"LOGLUDO SDK",
+    "path":"folders/LOGLUDO SDK.yy",
   },
   "parentObjectId":null,
   "persistent":true,

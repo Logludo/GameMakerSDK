@@ -1,4 +1,6 @@
 /// @desc Session end
+if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
+if (!variable_global_exists("logludo_sdk") || LOGLUDO._disabled) exit;
 
 // Emit final scene duration & exit telemetry before closing session
 if (variable_instance_exists(id, "current_scene_name") && current_scene_name != "") {
@@ -21,7 +23,7 @@ var _payload = {
 	last_scene: variable_instance_exists(id, "current_scene_name") ? current_scene_name : (room_exists(room) ? room_get_name(room) : "unknown")
 };
 
-// Automatically bundle any in-memory aggregates (e.g. fruits_eaten_run) into session_end
+// Automatically bundle any in-memory aggregates into session_end
 var _aggs = LOGLUDO.aggregate_get_all(true);
 var _agg_keys = variable_struct_get_names(_aggs);
 for (var i = 0; i < array_length(_agg_keys); i++) {

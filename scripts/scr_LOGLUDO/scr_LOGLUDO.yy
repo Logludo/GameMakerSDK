@@ -5,8 +5,8 @@
   "isDnD":false,
   "name":"scr_LOGLUDO",
   "parent":{
-    "name":"Logludo SDK",
-    "path":"Logludo SDK.yyp",
+    "name":"LOGLUDO SDK",
+    "path":"folders/LOGLUDO SDK.yy",
   },
   "resourceType":"GMScript",
   "resourceVersion":"2.0",
