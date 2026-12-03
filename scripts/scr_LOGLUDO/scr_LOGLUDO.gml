@@ -7,7 +7,14 @@
 
 global.logludo_settings = {
 	api_url: "https://api.logludo.com/v0",
-	game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__"
+	game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__",
+	capture_crashes: true,
+	show_crash_dialog: undefined,
+	capture_hotkeys_enabled: true,
+	capture_require_modifier: true,
+	capture_text_commands: false,
+	controller_object: undefined,
+	log_level: "info"
 };
 
 function logludo_is_dev() {
@@ -163,19 +170,39 @@ function logludo_minify_path(_raw_path, _ax = 0, _ay = 0, _cur_x = undefined, _c
 	return _out;
 }
 
+function logludo_struct_copy(_src) {
+	var _copy = {};
+	if (!is_struct(_src)) return _copy;
+	var _names = variable_struct_get_names(_src);
+	for (var _i = 0; _i < array_length(_names); _i++) {
+		var _k = _names[_i];
+		variable_struct_set(_copy, _k, variable_struct_get(_src, _k));
+	}
+	return _copy;
+}
+
 function logludo_cleanup_capture_view(_inst) {
 	if (variable_instance_exists(_inst, "capture_surface") && _inst.capture_surface != -1 && surface_exists(_inst.capture_surface)) {
 		view_surface_id[7] = -1;
 		surface_free(_inst.capture_surface);
 		_inst.capture_surface = -1;
 	}
+	if (variable_instance_exists(_inst, "capture_prev_view_surface_7")) {
+		view_surface_id[7] = _inst.capture_prev_view_surface_7;
+	} else {
+		view_surface_id[7] = -1;
+	}
 	if (variable_instance_exists(_inst, "capture_prev_view_visible_7")) {
 		view_visible[7] = _inst.capture_prev_view_visible_7;
 	}
-	view_surface_id[7] = -1;
-	if (view_camera[7] != -1) {
-		camera_destroy(view_camera[7]);
-		view_camera[7] = -1;
+	if (variable_instance_exists(_inst, "capture_camera") && _inst.capture_camera != -1) {
+		if (variable_instance_exists(_inst, "capture_prev_view_camera_7")) {
+			view_camera[7] = _inst.capture_prev_view_camera_7;
+		} else {
+			view_camera[7] = -1;
+		}
+		camera_destroy(_inst.capture_camera);
+		_inst.capture_camera = -1;
 	}
 	if (variable_instance_exists(_inst, "capture_prev_view_enabled")) {
 		if (!_inst.capture_prev_view_enabled && variable_instance_exists(_inst, "capture_prev_view_visible_0")) {
@@ -257,17 +284,93 @@ LOGLUDO = {
 		skipped_rooms: []
 	},
 
+	_game_id_warned: false,
+	_dedup_warned_at: -99999,
+
+	_get_setting: function(_key, _default = undefined) {
+		if (!variable_global_exists("logludo_settings") || !is_struct(global.logludo_settings)) {
+			return _default;
+		}
+		return variable_struct_exists(global.logludo_settings, _key)
+			? variable_struct_get(global.logludo_settings, _key)
+			: _default;
+	},
+
+	_is_game_id_configured: function() {
+		var _gid = _get_setting("game_ID", "");
+		return (is_string(_gid) && _gid != "" && string_pos("INJECT_GAME_ID", _gid) == 0);
+	},
+
+	_log_rank: function(_level) {
+		switch (_level) {
+			case "silent":  return 0;
+			case "errors":  return 1;
+			case "info":    return 2;
+			case "verbose": return 3;
+		}
+		return 2;
+	},
+
+	_should_log: function(_level = "info") {
+		var _cfg = _get_setting("log_level", "info");
+		return (_log_rank(_cfg) >= _log_rank(_level));
+	},
+
+	_log: function(_level, _msg) {
+		if (!logludo_is_dev() && _level != "errors") return;
+		if (_should_log(_level)) {
+			show_debug_message(_msg);
+		}
+	},
+
+	configure: function(_options) {
+		if (!is_struct(_options)) return;
+		if (!variable_global_exists("logludo_settings") || !is_struct(global.logludo_settings)) {
+			global.logludo_settings = {};
+		}
+		var _was_configured = _is_game_id_configured();
+		var _keys = variable_struct_get_names(_options);
+		for (var _i = 0; _i < array_length(_keys); _i++) {
+			var _k = _keys[_i];
+			variable_struct_set(global.logludo_settings, _k, variable_struct_get(_options, _k));
+		}
+		if (initialized && !_was_configured && _is_game_id_configured()) {
+			_game_id_warned = false;
+			save_device_data();
+			fetch_experiments();
+			if (array_length(event_buffer) > 0) {
+				flush_events(false);
+			}
+		}
+	},
+
+	_resolve_controller_object: function() {
+		var _custom = _get_setting("controller_object", undefined);
+		if (!is_undefined(_custom) && _custom != -1 && object_exists(_custom)) {
+			return _custom;
+		}
+		if (instance_exists(_controller_inst)) {
+			return _controller_inst.object_index;
+		}
+		return asset_get_index("obj_LOGLUDO");
+	},
+
+	_is_controller_object: function(_obj_index) {
+		var _expected = _resolve_controller_object();
+		if (_expected != -1 && object_exists(_expected)) {
+			return (_obj_index == _expected || object_is_ancestor(_obj_index, _expected));
+		}
+		return (object_get_name(_obj_index) == "obj_LOGLUDO");
+	},
+
 	_verify_controller: function() {
 		if (_disabled) return false;
-		var _obj = asset_get_index("obj_LOGLUDO");
+		var _obj = _resolve_controller_object();
 		if (_obj == -1 || !object_exists(_obj)) {
 			_disabled = true;
 			if (!_rename_warned) {
 				_rename_warned = true;
-				show_debug_message(">> LOGLUDO ERROR: Controller object 'obj_LOGLUDO' was not found (it may have been renamed or removed). Refusing to run.");
-				if (logludo_is_dev()) {
-					show_message("LOGLUDO SDK WARNING\n\nObject 'obj_LOGLUDO' was not found.\nIf you renamed it, please rename it back to 'obj_LOGLUDO'.\n\nThe LogLudo SDK will not run until 'obj_LOGLUDO' exists.");
-				}
+				_log("errors", ">> LOGLUDO ERROR: Controller object 'obj_LOGLUDO' was not found. Keep 'obj_LOGLUDO' in your project or set global.logludo_settings.controller_object.");
 			}
 			return false;
 		}
@@ -681,6 +784,11 @@ LOGLUDO = {
 		}
 
 		// 4. Load Cached Experiments & Fetch Latest Flags
+		if (!_is_game_id_configured() && !_game_id_warned) {
+			_game_id_warned = true;
+			_log("errors", ">> LOGLUDO WARNING: game_ID is not configured. Set global.logludo_settings.game_ID or call LOGLUDO.configure({ game_ID: \"...\" }). Telemetry uploads are paused until configured.");
+		}
+
 		var _exp_str = logludo_file_read_all("logludo_experiments.json");
 		if (_exp_str != "") {
 			try {
@@ -971,7 +1079,12 @@ LOGLUDO = {
 		if (!initialized) init();
 		if (_disabled) return;
 
-		if (!is_struct(_payload)) _payload = {};
+		// Clone caller struct (and nested scenelytics struct) so normalization never mutates caller data
+		_payload = is_struct(_payload) ? logludo_struct_copy(_payload) : {};
+		if (variable_struct_exists(_payload, "scenelytics") && is_struct(_payload.scenelytics)) {
+			variable_struct_set(_payload, "scenelytics", logludo_struct_copy(_payload.scenelytics));
+		}
+
 		var _action_str = variable_struct_exists(_payload, "action") ? string(_payload.action) : "";
 		var _is_funnel = (variable_struct_exists(_payload, "funnel_once") && _payload.funnel_once);
 		var _is_lifecycle = (_name == "session_start" || _name == "session_end");
@@ -1110,6 +1223,10 @@ LOGLUDO = {
 				array_delete(recent_event_history, i, 1);
 			} else if (_entry.key == _dedup_key) {
 				_entry.time = current_time;
+				if (logludo_is_dev() && current_time - _dedup_warned_at >= 2000) {
+					_dedup_warned_at = current_time;
+					_log("info", ">> LOGLUDO: Suppressed duplicate event '" + string(_name) + "' within " + string(dedup_window_ms) + "ms dedup window.");
+				}
 				return;
 			}
 		}
@@ -1152,6 +1269,13 @@ LOGLUDO = {
 
 	flush_events: function(_force = false) {
 		if (_disabled) return;
+		if (!_is_game_id_configured()) {
+			if (!_game_id_warned) {
+				_game_id_warned = true;
+				_log("errors", ">> LOGLUDO WARNING: Skipping flush because game_ID is not configured.");
+			}
+			return;
+		}
 		var _total = array_length(event_buffer);
 		if (_total == 0) return;
 		if (request_id != -1) {
@@ -1170,9 +1294,7 @@ LOGLUDO = {
 		array_copy(pending_batch, 0, event_buffer, 0, _count);
 
 		var _json = json_stringify(pending_batch);
-		if (logludo_is_dev()) {
-			show_debug_message(">> LOGLUDO PACKET OUTBOUND: " + _json);
-		}
+		_log("verbose", ">> LOGLUDO PACKET OUTBOUND: " + _json);
 
 		var _headers = ds_map_create();
 		ds_map_add(_headers, "Content-Type", "application/json");
@@ -1262,36 +1384,103 @@ LOGLUDO = {
 		capture_active_requests++;
 		variable_struct_set(capture_request_ids, string(_req), true);
 		ds_map_destroy(_headers);
+	},
+
+	/// @desc Start a SceneLytics capture of the current room (dev builds only).
+	capture_room: function() {
+		if (!logludo_is_dev()) return false;
+		if (!initialized) init();
+		if (_disabled) return false;
+		var _ctrl = _ensure_controller();
+		if (_ctrl == noone) return false;
+		if (_ctrl.capture_state != 0) return false;
+
+		var _rname = room_get_name(room);
+		_log("info", ">> LOGLUDO: Capturing current room (" + _rname + ")...");
+		_ctrl.capture_room_name = _rname;
+		_ctrl.capture_tile_size = 3000;
+		_ctrl.capture_cols = ceil(room_width / _ctrl.capture_tile_size);
+		_ctrl.capture_rows = ceil(room_height / _ctrl.capture_tile_size);
+		_ctrl.capture_tx = 0;
+		_ctrl.capture_ty = 0;
+		_ctrl.capture_prev_view_enabled = view_enabled;
+		_ctrl.capture_prev_view_visible_0 = view_visible[0];
+		_ctrl.capture_prev_view_visible_7 = view_visible[7];
+		_ctrl.capture_prev_view_camera_7 = view_camera[7];
+		_ctrl.capture_prev_view_surface_7 = view_surface_id[7];
+		_ctrl.capture_state = 1;
+		return true;
+	},
+
+	/// @desc Start a SceneLytics full-game capture tour across all rooms (dev builds only).
+	capture_all_rooms: function() {
+		if (!logludo_is_dev()) return false;
+		if (!initialized) init();
+		if (_disabled) return false;
+		var _ctrl = _ensure_controller();
+		if (_ctrl == noone) return false;
+		if (_ctrl.auto_capture_mode || _ctrl.auto_capture_restart_pending || _ctrl.capture_state != 0) return false;
+
+		_log("info", ">> LOGLUDO: Starting SceneLytics full-game room capture...");
+		capture_queue.active = true;
+		capture_queue.completed_rooms = [];
+		capture_queue.skipped_rooms = [];
+		capture_queue.attempting_room = room_get_name(room_first);
+		save_capture_queue();
+
+		_ctrl.auto_capture_mode = true;
+		_ctrl.auto_capture_timer = 0;
+		_ctrl.auto_capture_redirect_hops = 0;
+		room_goto(room_first);
+		return true;
+	},
+
+	/// @desc Record an unhandled exception to logludo_crash.json (usable inside custom exception_unhandled_handler callbacks).
+	handle_exception: function(_ex, _show_dialog = undefined) {
+		var _scene_name = room_exists(room) ? room_get_name(room) : "unknown";
+		if (_get_setting("capture_crashes", true)) {
+			var _crash_data = {
+				severity: "fatal_crash",
+				message: _ex.message,
+				stack_trace: _ex.longMessage,
+				current_scene: _scene_name
+			};
+			logludo_file_write_all("logludo_crash.json", json_stringify(_crash_data));
+		}
+
+		if (logludo_is_dev() && capture_queue.active) {
+			var _failed_room = (capture_queue.attempting_room != "") ? capture_queue.attempting_room : _scene_name;
+			if (_failed_room != "" && _failed_room != "unknown") {
+				mark_capture_room_skipped(_failed_room);
+			} else {
+				capture_queue.attempting_room = "";
+				save_capture_queue();
+			}
+			_log("info", ">> LOGLUDO: Room '" + string(_failed_room) + "' crashed during capture! Skipping and restarting...");
+			game_restart();
+			return 0;
+		}
+
+		var _should_show = is_bool(_show_dialog) ? _show_dialog : _get_setting("show_crash_dialog", undefined);
+		if (is_undefined(_should_show)) {
+			_should_show = logludo_is_dev();
+		}
+		if (_should_show) {
+			show_message(_ex.longMessage);
+		}
+		return 0;
 	}
 };
 
-// Crash Catcher: Writes crash data to local file and sends on next boot
-exception_unhandled_handler(function(ex) {
-	var _scene_name = room_exists(room) ? room_get_name(room) : "unknown";
-	var _crash_data = {
-		severity: "fatal_crash",
-		message: ex.message,
-		stack_trace: ex.longMessage,
-		current_scene: _scene_name
-	};
-	logludo_file_write_all("logludo_crash.json", json_stringify(_crash_data));
-
-	if (logludo_is_dev() && variable_global_exists("logludo_sdk") && LOGLUDO.capture_queue.active) {
-		var _failed_room = LOGLUDO.capture_queue.attempting_room != "" ? LOGLUDO.capture_queue.attempting_room : _scene_name;
-		if (_failed_room != "" && _failed_room != "unknown") {
-			LOGLUDO.mark_capture_room_skipped(_failed_room);
-		} else {
-			LOGLUDO.capture_queue.attempting_room = "";
-			LOGLUDO.save_capture_queue();
+// Crash Catcher: Writes crash data to local file and sends on next boot (enabled by default)
+if (LOGLUDO._get_setting("capture_crashes", true)) {
+	exception_unhandled_handler(function(ex) {
+		if (variable_global_exists("logludo_sdk")) {
+			return LOGLUDO.handle_exception(ex);
 		}
-		show_debug_message(">> LOGLUDO: Room '" + string(_failed_room) + "' crashed during capture! Skipping and restarting...");
-		game_restart();
 		return 0;
-	}
-
-	show_message(ex.longMessage);
-	return 0;
-});
+	});
+}
 
 #region AUTOMATIC BOOTSTRAPPER
 

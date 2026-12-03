@@ -1,5 +1,5 @@
 /// @desc Room Start: Spatial Anchor, Scene Transition, & Room-Entry Flush
-if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
+if (!variable_global_exists("logludo_sdk") || !LOGLUDO._is_controller_object(object_index) || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 
 x = 0;
 y = 0;

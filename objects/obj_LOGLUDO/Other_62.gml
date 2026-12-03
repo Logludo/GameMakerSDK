@@ -1,6 +1,6 @@
 /// @desc Verify API Response
-if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 if (!variable_global_exists("logludo_sdk") || LOGLUDO._disabled) exit;
+if (!LOGLUDO._is_controller_object(object_index) || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 
 var _async_status = ds_map_exists(async_load, "status") ? async_load[? "status"] : -1;
 if (_async_status > 0) exit; // Still downloading
@@ -12,19 +12,13 @@ if (!is_real(_http_status)) _http_status = 0;
 // Batch Telemetry Response
 if (_id == LOGLUDO.request_id) {
 	if (_async_status == 0 && _http_status >= 200 && _http_status < 300) {
-		if (logludo_is_dev()) {
-			show_debug_message(">> LOGLUDO: Batch Accepted! (" + string(_http_status) + ")");
-		}
+		LOGLUDO._log("info", ">> LOGLUDO: Batch Accepted! (" + string(_http_status) + ")");
 		LOGLUDO.clear_pending();
 	} else {
 		var _err = ds_map_exists(async_load, "result") ? async_load[? "result"] : "network_error";
-		if (logludo_is_dev()) {
-			show_debug_message(">> LOGLUDO ERROR: " + string(_http_status) + " - " + string(_err));
-		}
+		LOGLUDO._log("errors", ">> LOGLUDO ERROR: " + string(_http_status) + " - " + string(_err));
 		if (_async_status == 0 && _http_status >= 400 && _http_status < 500 && _http_status != 429) {
-			if (logludo_is_dev()) {
-				show_debug_message(">> LOGLUDO: Permanent 4xx client error (" + string(_http_status) + "). Discarding rejected batch to prevent retry storm.");
-			}
+			LOGLUDO._log("errors", ">> LOGLUDO: Permanent 4xx client error (" + string(_http_status) + "). Discarding rejected batch to prevent retry storm.");
 			LOGLUDO.clear_pending();
 		} else {
 			LOGLUDO.mark_flush_failed();
@@ -33,13 +27,11 @@ if (_id == LOGLUDO.request_id) {
 }
 // SceneLytics Tile / Manifest Upload Response
 else if (variable_struct_exists(LOGLUDO.capture_request_ids, string(_id))) {
-	if (logludo_is_dev()) {
-		if (_async_status == 0 && _http_status >= 200 && _http_status < 300) {
-			show_debug_message(">> LOGLUDO: LEVEL CAPTURE RECEIVED! (" + string(_http_status) + ")");
-		} else {
-			var _err = ds_map_exists(async_load, "result") ? async_load[? "result"] : "network_error";
-			show_debug_message(">> LOGLUDO ERROR (Capture): " + string(_http_status) + " - " + string(_err));
-		}
+	if (_async_status == 0 && _http_status >= 200 && _http_status < 300) {
+		LOGLUDO._log("info", ">> LOGLUDO: LEVEL CAPTURE RECEIVED! (" + string(_http_status) + ")");
+	} else {
+		var _err = ds_map_exists(async_load, "result") ? async_load[? "result"] : "network_error";
+		LOGLUDO._log("errors", ">> LOGLUDO ERROR (Capture): " + string(_http_status) + " - " + string(_err));
 	}
 	variable_struct_remove(LOGLUDO.capture_request_ids, string(_id));
 	LOGLUDO.capture_active_requests = max(0, LOGLUDO.capture_active_requests - 1);

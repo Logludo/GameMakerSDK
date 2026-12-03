@@ -1,54 +1,32 @@
-/// @desc Room Performance Pings, Path Sampling, Lifecycle Flush, & SceneLytics Hotkeys (F9 / F10)
-if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
+/// @desc Room Performance Pings, Path Sampling, Lifecycle Flush, & SceneLytics Hotkeys
 if (!variable_global_exists("logludo_sdk") || LOGLUDO._disabled) exit;
+if (!LOGLUDO._is_controller_object(object_index) || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 
 LOGLUDO._frame++;
 
 // --- SceneLytics Manual Captures (DEV ONLY: RUN FROM IDE / DEBUG ONLY) ---
 if (logludo_is_dev()) {
-	// F10: Full Game Capture (DEV ONLY - Walks through all rooms sequentially)
-	if (keyboard_check_pressed(vk_f10) || string_pos("recapture", string_lower(keyboard_string)) != 0) {
-		keyboard_string = "";
-		if (!auto_capture_mode && !auto_capture_restart_pending && capture_state == 0) {
-			show_message("DEV ONLY: CAPTURING FULL GAME\n\nSceneLytics will now tour through all game rooms to capture level layouts.\nIf a room crashes, it will be skipped automatically on restart.\nClick OK to begin.");
-			show_debug_message(">> --------------------------------------------------");
-			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING FULL GAME");
-			show_debug_message(">> --------------------------------------------------");
+	var _hotkeys_on = LOGLUDO._get_setting("capture_hotkeys_enabled", true);
+	var _require_mod = LOGLUDO._get_setting("capture_require_modifier", true);
+	var _text_cmds = LOGLUDO._get_setting("capture_text_commands", false);
+	var _mod_ok = !_require_mod || (keyboard_check(vk_control) && keyboard_check(vk_shift));
 
-			LOGLUDO.capture_queue.active = true;
-			LOGLUDO.capture_queue.completed_rooms = [];
-			LOGLUDO.capture_queue.skipped_rooms = [];
-			LOGLUDO.capture_queue.attempting_room = room_get_name(room_first);
-			LOGLUDO.save_capture_queue();
-
-			auto_capture_mode = true;
-			auto_capture_timer = 0;
-			auto_capture_redirect_hops = 0;
-			room_goto(room_first);
+	// Ctrl+Shift+F10 (or F10 if capture_require_modifier=false): Full Game Capture
+	var _trigger_all = (_hotkeys_on && _mod_ok && keyboard_check_pressed(vk_f10))
+		|| (_text_cmds && string_pos("recapture", string_lower(keyboard_string)) != 0);
+	if (_trigger_all) {
+		if (_text_cmds) keyboard_string = "";
+		if (LOGLUDO.capture_all_rooms()) {
 			exit;
 		}
 	}
 
-	// F9: Single Room Capture (DEV ONLY - Captures the current active room)
-	if (keyboard_check_pressed(vk_f9) || string_pos("capture", string_lower(keyboard_string)) != 0) {
-		keyboard_string = "";
-		if (capture_state == 0) {
-			var _rname = room_get_name(room);
-			show_message("DEV ONLY: CAPTURING CURRENT SCREENSHOT\n\nRoom: " + _rname + "\nClick OK to capture and upload this level image.");
-			show_debug_message(">> --------------------------------------------------");
-			show_debug_message(">> LOGLUDO: DEV ONLY: CAPTURING CURRENT SCREENSHOT (" + _rname + ")");
-			show_debug_message(">> --------------------------------------------------");
-			capture_room_name = _rname;
-			capture_tile_size = 3000;
-			capture_cols = ceil(room_width / capture_tile_size);
-			capture_rows = ceil(room_height / capture_tile_size);
-			capture_tx = 0;
-			capture_ty = 0;
-			capture_prev_view_enabled = view_enabled;
-			capture_prev_view_visible_0 = view_visible[0];
-			capture_prev_view_visible_7 = view_visible[7];
-			capture_state = 1;
-		}
+	// Ctrl+Shift+F9 (or F9 if capture_require_modifier=false): Single Room Capture
+	var _trigger_room = (_hotkeys_on && _mod_ok && keyboard_check_pressed(vk_f9))
+		|| (_text_cmds && string_pos("capture", string_lower(keyboard_string)) != 0);
+	if (_trigger_room) {
+		if (_text_cmds) keyboard_string = "";
+		LOGLUDO.capture_room();
 	}
 
 	// F10 Room Initialization (when auto_capture_mode is active)
@@ -92,6 +70,8 @@ if (logludo_is_dev()) {
 					capture_prev_view_enabled = view_enabled;
 					capture_prev_view_visible_0 = view_visible[0];
 					capture_prev_view_visible_7 = view_visible[7];
+					capture_prev_view_camera_7 = view_camera[7];
+					capture_prev_view_surface_7 = view_surface_id[7];
 
 					show_debug_message(">> LOGLUDO: Capturing room '" + _room_name + "' (" + string(capture_cols) + "x" + string(capture_rows) + " tiles)...");
 					capture_state = 1;
@@ -114,11 +94,12 @@ if (logludo_is_dev()) {
 			view_surface_id[0] = -1;
 		}
 		view_visible[7] = true;
-		if (view_camera[7] != -1) {
-			camera_destroy(view_camera[7]);
-			view_camera[7] = -1;
+		if (capture_camera != -1) {
+			camera_destroy(capture_camera);
+			capture_camera = -1;
 		}
-		view_camera[7] = camera_create_view(_cx, _cy, _cw, _ch);
+		capture_camera = camera_create_view(_cx, _cy, _cw, _ch);
+		view_camera[7] = capture_camera;
 		view_surface_id[7] = capture_surface;
 
 		capture_state = 2;

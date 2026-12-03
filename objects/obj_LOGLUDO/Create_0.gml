@@ -6,13 +6,10 @@
 * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
 */
 
-// Name Guard: Refuse to run if the controller object was renamed from obj_LOGLUDO
-if (object_get_name(object_index) != "obj_LOGLUDO") {
+// Controller Guard: Verify this instance matches the configured controller object
+if (!variable_global_exists("logludo_sdk") || !LOGLUDO._is_controller_object(object_index)) {
 	var _actual_name = object_get_name(object_index);
-	show_debug_message(">> LOGLUDO ERROR: Controller object was renamed to '" + _actual_name + "'. It MUST remain named 'obj_LOGLUDO'. Refusing to run.");
-	if (logludo_is_dev()) {
-		show_message("LOGLUDO SDK WARNING\n\nController object was renamed to '" + _actual_name + "'.\nPlease rename it back to 'obj_LOGLUDO'.\n\nThe LogLudo SDK will not run until this is fixed.");
-	}
+	show_debug_message(">> LOGLUDO ERROR: Controller object '" + _actual_name + "' does not match configured controller_object. Keep it named 'obj_LOGLUDO' or set global.logludo_settings.controller_object.");
 	__logludo_disabled = true;
 	if (variable_global_exists("logludo_sdk")) {
 		LOGLUDO._disabled = true;
@@ -38,8 +35,8 @@ if (LOGLUDO._disabled) {
 }
 
 if (logludo_is_dev()) {
-	show_debug_message(">> LOGLUDO: Local data path is " + game_save_id);
-	show_debug_message(">> LOGLUDO: Controller initialized!");
+	LOGLUDO._log("info", ">> LOGLUDO: Local data path is " + game_save_id);
+	LOGLUDO._log("info", ">> LOGLUDO: Controller initialized!");
 }
 
 // Room & lifecycle tracking state
@@ -53,6 +50,7 @@ was_paused = false;
 capture_state = 0;
 capture_room_name = "";
 capture_surface = -1;
+capture_camera = -1;
 capture_tx = 0;
 capture_ty = 0;
 capture_cols = 0;
@@ -61,7 +59,8 @@ capture_tile_size = 3000;
 capture_prev_view_enabled = false;
 capture_prev_view_visible_0 = false;
 capture_prev_view_visible_7 = false;
-view_camera[7] = -1;
+capture_prev_view_camera_7 = -1;
+capture_prev_view_surface_7 = -1;
 
 // Auto-Capture Sequence State
 auto_capture_mode = false;

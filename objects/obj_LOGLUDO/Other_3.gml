@@ -1,6 +1,6 @@
 /// @desc Session end
-if (object_get_name(object_index) != "obj_LOGLUDO" || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 if (!variable_global_exists("logludo_sdk") || LOGLUDO._disabled) exit;
+if (!LOGLUDO._is_controller_object(object_index) || (variable_instance_exists(id, "__logludo_disabled") && __logludo_disabled)) exit;
 
 // Emit final scene duration & exit telemetry before closing session
 if (variable_instance_exists(id, "current_scene_name") && current_scene_name != "") {
