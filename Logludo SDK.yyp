@@ -11,19 +11,18 @@
   "defaultScriptType":1,
   "Folders":[
     {"$GMFolder":"","%Name":"Demo","folderPath":"folders/Demo.yy","name":"Demo","resourceType":"GMFolder","resourceVersion":"2.0",},
-    {"$GMFolder":"","%Name":"LOGLUDO SDK","folderPath":"folders/LOGLUDO SDK.yy","name":"LOGLUDO SDK","resourceType":"GMFolder","resourceVersion":"2.0",},
     {"$GMFolder":"","%Name":"Rooms","folderPath":"folders/Demo/Rooms.yy","name":"Rooms","resourceType":"GMFolder","resourceVersion":"2.0",},
+    {"$GMFolder":"","%Name":"LOGLUDO SDK","folderPath":"folders/LOGLUDO SDK.yy","name":"LOGLUDO SDK","resourceType":"GMFolder","resourceVersion":"2.0",},
   ],
   "ForcedPrefabProjectReferences":[],
   "IncludedFiles":[],
   "isEcma":false,
   "LibraryEmitters":[],
   "MetaData":{
-    "IDEVersion":"2026.0.0.16",
+    "IDEVersion":"2026.1.1.34",
   },
   "name":"Logludo SDK",
   "resources":[
-    {"id":{"name":"TODO","path":"notes/TODO/TODO.yy",},},
     {"id":{"name":"obj_demo","path":"objects/obj_demo/obj_demo.yy",},},
     {"id":{"name":"obj_LOGLUDO","path":"objects/obj_LOGLUDO/obj_LOGLUDO.yy",},},
     {"id":{"name":"rm_DEMO_big","path":"rooms/rm_DEMO_big/rm_DEMO_big.yy",},},

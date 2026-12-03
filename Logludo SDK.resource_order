@@ -4,7 +4,6 @@
     {"name":"Rooms","order":8,"path":"folders/Demo/Rooms.yy",},
   ],
   "ResourceOrderSettings":[
-    {"name":"TODO","order":2,"path":"notes/TODO/TODO.yy",},
     {"name":"obj_LOGLUDO","order":4,"path":"objects/obj_LOGLUDO/obj_LOGLUDO.yy",},
     {"name":"rm_DEMO_default","order":1,"path":"rooms/rm_DEMO_default/rm_DEMO_default.yy",},
     {"name":"rm_DEMO_tall","order":2,"path":"rooms/rm_DEMO_tall/rm_DEMO_tall.yy",},
