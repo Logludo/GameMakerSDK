@@ -7,7 +7,8 @@ if (variable_instance_exists(id, "current_scene_name") && current_scene_name != 
 	var _scene_elapsed_s = variable_instance_exists(id, "scene_enter_time_ms")
 		? max(0, round((current_time - scene_enter_time_ms) / 100) / 10)
 		: 0;
-	LOGLUDO.send_action("gameplay", "scene_exit", {
+	LOGLUDO.send_event("gameplay", {
+		action: "scene_exit",
 		room_name: current_scene_name,
 		scene_name: current_scene_name,
 		next_scene: "",

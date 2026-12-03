@@ -780,7 +780,8 @@ LOGLUDO = {
 				? max(0, round((current_time - _ctrl.scene_enter_time_ms) / 100) / 10)
 				: 0;
 			if (_prev_scene != "" && _scene_elapsed_s >= 0.2) {
-				send_action("gameplay", "scene_exit", {
+				send_event("gameplay", {
+					action: "scene_exit",
 					room_name: _prev_scene,
 					scene_name: _prev_scene,
 					next_scene: room_exists(room) ? room_get_name(room) : "unknown",
@@ -844,12 +845,6 @@ LOGLUDO = {
 		flush_events(_force);
 	},
 
-	send_action: function(_category, _action, _payload = {}) {
-		if (!is_struct(_payload)) _payload = {};
-		variable_struct_set(_payload, "action", _action);
-		send_event(_category, _payload);
-	},
-
 	funnel_step: function(_step_id, _payload = {}) {
 		if (!initialized) init();
 		if (_disabled || is_undefined(_step_id)) return;
@@ -866,13 +861,14 @@ LOGLUDO = {
 		save_device_data();
 
 		if (!is_struct(_payload)) _payload = {};
+		variable_struct_set(_payload, "action", "funnel_step");
 		variable_struct_set(_payload, "step_id", _step_id);
 		variable_struct_set(_payload, "step_name", _step_id);
 		variable_struct_set(_payload, "funnel_once", true);
 		if (!variable_struct_exists(_payload, "prior_steps")) {
 			variable_struct_set(_payload, "prior_steps", _prior);
 		}
-		send_action("progression", "funnel_step", _payload);
+		send_event("progression", _payload);
 	},
 
 	funnel_dropoff: function(_step_id, _reason = "abandoned", _payload = {}) {
@@ -888,11 +884,12 @@ LOGLUDO = {
 		save_device_data();
 
 		if (!is_struct(_payload)) _payload = {};
+		variable_struct_set(_payload, "action", "dropoff");
 		variable_struct_set(_payload, "step_id", _step_id);
 		variable_struct_set(_payload, "step_name", _step_id);
 		variable_struct_set(_payload, "dropoff_reason", _reason);
 		variable_struct_set(_payload, "funnel_once", true);
-		send_action("progression", "dropoff", _payload);
+		send_event("progression", _payload);
 	},
 
 	_purge_unflushed_spam: function(_name, _action_str) {

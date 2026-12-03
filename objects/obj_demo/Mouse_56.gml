@@ -6,7 +6,8 @@ if (is_dragging) {
     
     // Check if it was just a click (distance is very small)
     if (point_distance(drag_start_x, drag_start_y, _mx, _my) < 5) {
-        LOGLUDO.send_action("progression", "spatial_click", {
+        LOGLUDO.send_event("progression", {
+            action: "spatial_click",
             x: drag_start_x,
             y: drag_start_y,
             track_id: id,
@@ -18,7 +19,8 @@ if (is_dragging) {
         });
     } else {
         // It was a drag, send an arrow!
-        LOGLUDO.send_action("progression", "spatial_drag", {
+        LOGLUDO.send_event("progression", {
+            action: "spatial_drag",
             x: drag_start_x,
             y: drag_start_y,
             endX: _mx,

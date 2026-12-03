@@ -16,7 +16,8 @@ var _reset_y = _status_y + 160;
 if (_gmx >= 20 && _gmx <= 220) {
     // Button 1
     if (_gmy >= _start_y && _gmy <= _start_y + 40) {
-        LOGLUDO.send_action("progression", "world_1_boss", {
+        LOGLUDO.send_event("progression", {
+            action: "world_1_boss",
             status: "complete",
             score: irandom_range(1000, 5000),
             scenelytics: {
@@ -29,7 +30,8 @@ if (_gmx >= 20 && _gmx <= 220) {
     }
     // Button 2
     else if (_gmy >= _btn2_y && _gmy <= _btn2_y + 40) {
-        LOGLUDO.send_action("error", "test_warning", {
+        LOGLUDO.send_event("error", {
+            action: "test_warning",
             severity: "warning",
             message: "This is a test warning.",
             current_scene: room_get_name(room)
@@ -37,7 +39,8 @@ if (_gmx >= 20 && _gmx <= 220) {
     }
     // Button 3
     else if (_gmy >= _btn3_y && _gmy <= _btn3_y + 40) {
-        LOGLUDO.send_action("gameplay", "button_clicked", {
+        LOGLUDO.send_event("gameplay", {
+            action: "button_clicked",
             clicked_times: 1
         });
     }
@@ -57,7 +60,8 @@ if (_gmx >= 20 && _gmx <= 220) {
     }
     // Button 7: End Level
     else if (_gmy >= _btn7_y && _gmy <= _btn7_y + 40) {
-        LOGLUDO.send_action("progression", "level_end", {
+        LOGLUDO.send_event("progression", {
+            action: "level_end",
             apples_collected: LOGLUDO.aggregate_pop("apples_eaten"),
             favorite_weapons: LOGLUDO.aggregate_pop("weapons_used"),
             average_damage_per_hit: LOGLUDO.aggregate_pop("damage_taken")

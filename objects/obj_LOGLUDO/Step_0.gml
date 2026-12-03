@@ -227,7 +227,8 @@ if (current_tracked_room != room) {
 
 // 2. Room performance ping (after 10 seconds in room)
 if (!room_ping_sent && (current_time - scene_enter_time_ms) >= 10000) {
-	LOGLUDO.send_action("performance", "ping", {
+	LOGLUDO.send_event("performance", {
+		action: "ping",
 		average_fps: round(fps_real),
 		current_scene: current_scene_name
 	});
