@@ -225,7 +225,6 @@ LOGLUDO = {
 	cached_domain: "",
 
 	bucket: 1,
-	device_id: "",
 	days_since_install: 0,
 	session_count: 0,
 	active_mask: 0,
@@ -394,8 +393,7 @@ LOGLUDO = {
 	},
 
 	_hash_experiment_bucket: function(_name) {
-		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
-		var _seed = string(_dev_id) + ":" + string(_name);
+		var _seed = string(bucket) + ":" + string(_name);
 		var _hash = int64(0);
 		var _len = string_length(_seed);
 		for (var _i = 1; _i <= _len; _i++) {
@@ -499,8 +497,7 @@ LOGLUDO = {
 			_flush_experiment_callbacks();
 			return;
 		}
-		var _dev_id = (device_id != "") ? device_id : string(first_open_date);
-		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket) + "&device_id=" + string(_dev_id);
+		var _url = global.logludo_settings.api_url + "/experiments?game_id=" + string(global.logludo_settings.game_ID) + "&bucket=" + string(bucket);
 		var _headers = ds_map_create();
 		experiment_request_id = http_request(_url, "GET", _headers, "");
 		ds_map_destroy(_headers);
@@ -671,7 +668,6 @@ LOGLUDO = {
 		var _device_data = {
 			game_id: global.logludo_settings.game_ID,
 			bucket: bucket,
-			device_id: device_id,
 			install_time: install_time,
 			session_count: session_count,
 			active_mask: active_mask,
@@ -729,7 +725,6 @@ LOGLUDO = {
 					_reset_device_data = true;
 				} else {
 					if (variable_struct_exists(_device_data, "bucket")) bucket = _device_data.bucket;
-					if (variable_struct_exists(_device_data, "device_id") && is_string(_device_data.device_id)) device_id = _device_data.device_id;
 					if (variable_struct_exists(_device_data, "install_time")) install_time = _device_data.install_time;
 					if (variable_struct_exists(_device_data, "session_count")) session_count = _device_data.session_count;
 					if (variable_struct_exists(_device_data, "active_mask")) active_mask = _device_data.active_mask;
@@ -758,15 +753,12 @@ LOGLUDO = {
 		if (_reset_device_data) {
 			bucket = irandom_range(1, 10);
 			first_open_date = _now;
-			device_id = "dev_" + string(_now) + "_" + string(irandom_range(100000, 999999)) + "_" + string(get_timer());
 			session_count = 0;
 			active_mask = 0;
 			install_time = _now;
 			is_first_session_today = true;
 			completed_funnel_steps = [];
 			completed_funnel_dropoffs = [];
-		} else if (device_id == "") {
-			device_id = "dev_" + string(first_open_date) + "_" + string(irandom_range(100000, 999999)) + "_" + string(get_timer());
 		}
 
 		session_count += 1;
