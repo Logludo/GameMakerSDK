@@ -264,6 +264,10 @@ LOGLUDO = {
 	active_experiments: [],
 	experiment_flags: {},
 	experiment_request_id: -1,
+	config_request_id: -1,
+	configured_sample_rate: 1.0,
+	session_sample_rate: 1.0,
+	is_session_sampled: true,
 	experiments_loaded: false,
 	default_experiment_percentage: 50,
 	_experiment_ready_callbacks: [],
@@ -336,6 +340,9 @@ LOGLUDO = {
 		if (initialized && !_was_configured && _is_game_id_configured()) {
 			_game_id_warned = false;
 			save_device_data();
+			_load_cached_config();
+			_lock_session_sampling();
+			fetch_config();
 			fetch_experiments();
 			if (array_length(event_buffer) > 0) {
 				flush_events(false);
@@ -488,6 +495,55 @@ LOGLUDO = {
 			}
 		}
 		return _explicit_default;
+	},
+
+	_clamp_sample_rate: function(_rate) {
+		var _n = real(_rate);
+		if (is_nan(_n) || is_infinity(_n) || _n <= 0) return 1.0;
+		if (_n > 1.0) return 1.0;
+		return max(0.001, round(_n * 10000) / 10000);
+	},
+
+	_hash_session_to_unit: function(_sid) {
+		var _h = 2166136261;
+		var _s = string(_sid);
+		var _len = string_length(_s);
+		for (var _i = 1; _i <= _len; _i++) {
+			var _c = ord(string_char_at(_s, _i));
+			_h = ((_h ^ _c) * 16777619) & $FFFFFFFF;
+		}
+		return _h / 4294967296.0;
+	},
+
+	_lock_session_sampling: function() {
+		session_sample_rate = configured_sample_rate;
+		is_session_sampled = (session_sample_rate >= 1.0) || (_hash_session_to_unit(session_id) < session_sample_rate);
+	},
+
+	_load_cached_config: function() {
+		var _str = logludo_file_read_all("logludo_config.json");
+		if (_str == "") return;
+		try {
+			var _d = json_parse(_str);
+			if (is_struct(_d) && variable_struct_exists(_d, "sample_rate")) {
+				configured_sample_rate = _clamp_sample_rate(_d.sample_rate);
+			}
+		} catch (e) {}
+	},
+
+	_save_cached_config: function(_rate) {
+		var _clamped = _clamp_sample_rate(_rate);
+		configured_sample_rate = _clamped;
+		logludo_file_write_all("logludo_config.json", json_stringify({ sample_rate: _clamped }));
+	},
+
+	fetch_config: function() {
+		if (_disabled) return;
+		if (global.logludo_settings.game_ID == "" || string_pos("INJECT_GAME_ID", global.logludo_settings.game_ID) > 0) return;
+		var _url = global.logludo_settings.api_url + "/config?game_id=" + string(global.logludo_settings.game_ID);
+		var _headers = ds_map_create();
+		config_request_id = http_request(_url, "GET", _headers, "");
+		ds_map_destroy(_headers);
 	},
 
 	fetch_experiments: function() {
@@ -796,6 +852,9 @@ LOGLUDO = {
 				}
 			} catch (e) {}
 		}
+		_load_cached_config();
+		_lock_session_sampling();
+		fetch_config();
 		fetch_experiments();
 	},
 
@@ -1071,6 +1130,11 @@ LOGLUDO = {
 		if (!initialized) init();
 		if (_disabled) return;
 
+		var _is_critical_unsampled = (_name == "error" || _name == "monetization");
+		if (!_is_critical_unsampled && !is_session_sampled) {
+			return;
+		}
+
 		// Clone caller struct (and nested scenelytics struct) so normalization never mutates caller data
 		_payload = is_struct(_payload) ? logludo_struct_copy(_payload) : {};
 		if (variable_struct_exists(_payload, "scenelytics") && is_struct(_payload.scenelytics)) {
@@ -1248,6 +1312,7 @@ LOGLUDO = {
 			game_version: GM_version,
 			session_id:   session_id,
 			event_name:   _name,
+			sample_rate:  _is_critical_unsampled ? 1.0 : session_sample_rate,
 			payload:      _payload
 		});
 		array_push(_buffer_raws, _dedup_str);

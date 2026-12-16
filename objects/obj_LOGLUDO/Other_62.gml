@@ -12,6 +12,15 @@ if (!is_real(_http_status)) _http_status = 0;
 // Batch Telemetry Response
 if (_id == LOGLUDO.request_id) {
 	if (_async_status == 0 && _http_status >= 200 && _http_status < 300) {
+		var _batch_res_str = ds_map_exists(async_load, "result") ? async_load[? "result"] : "";
+		if (_batch_res_str != "") {
+			try {
+				var _batch_res = json_parse(_batch_res_str);
+				if (is_struct(_batch_res) && variable_struct_exists(_batch_res, "sample_rate")) {
+					LOGLUDO._save_cached_config(_batch_res.sample_rate);
+				}
+			} catch (e) {}
+		}
 		LOGLUDO._log("info", ">> LOGLUDO: Batch Accepted! (" + string(_http_status) + ")");
 		LOGLUDO.clear_pending();
 	} else {
@@ -81,4 +90,19 @@ else if (variable_struct_exists(LOGLUDO, "experiment_request_id") && _id == LOGL
 	LOGLUDO.experiments_loaded = true;
 	LOGLUDO._flush_experiment_callbacks();
 	LOGLUDO.experiment_request_id = -1;
+}
+// Server Sampling Config Response
+else if (variable_struct_exists(LOGLUDO, "config_request_id") && _id == LOGLUDO.config_request_id) {
+	if (_async_status == 0 && _http_status >= 200 && _http_status < 300) {
+		var _cfg_str = ds_map_exists(async_load, "result") ? async_load[? "result"] : "";
+		if (_cfg_str != "") {
+			try {
+				var _cfg = json_parse(_cfg_str);
+				if (is_struct(_cfg) && variable_struct_exists(_cfg, "sample_rate")) {
+					LOGLUDO._save_cached_config(_cfg.sample_rate);
+				}
+			} catch (e) {}
+		}
+	}
+	LOGLUDO.config_request_id = -1;
 }
