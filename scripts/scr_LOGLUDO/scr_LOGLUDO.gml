@@ -256,6 +256,10 @@ LOGLUDO = {
 	_frame: 0,
 	_spam_tracker: {},
 	_path_call_tracker: {},
+	_current_ui_screen: "",
+	_ui_screen_visits: {},
+	_ui_impressions_sent: {},
+	_ui_click_history: {},
 	_rate_warned_at: -99999,
 	events_this_second: 0,
 	last_event_second: 0,
@@ -1142,6 +1146,9 @@ LOGLUDO = {
 		}
 
 		var _action_str = variable_struct_exists(_payload, "action") ? string(_payload.action) : "";
+		if (variable_global_exists("logludo_playlytics") && is_struct(global.logludo_playlytics) && global.logludo_playlytics.enabled) {
+			logludo_playlytics_record_event(_action_str != "" ? _action_str : string(_name), string(_name));
+		}
 		var _is_funnel = (variable_struct_exists(_payload, "funnel_once") && _payload.funnel_once);
 		var _is_lifecycle = (_name == "session_start" || _name == "session_end");
 		var _is_critical = (_is_lifecycle || _name == "error" || _name == "monetization" || _is_funnel);
@@ -1492,6 +1499,266 @@ LOGLUDO = {
 		return true;
 	},
 
+	/// @desc Set the active UI screen or overlay context and reset per-screen impression deduplication.
+	enter_ui_screen: function(_screen_name) {
+		if (!is_string(_screen_name) || _screen_name == "") return;
+		_current_ui_screen = _screen_name;
+		var _prev_visit = variable_struct_exists(_ui_screen_visits, _screen_name) ? variable_struct_get(_ui_screen_visits, _screen_name) : 0;
+		variable_struct_set(_ui_screen_visits, _screen_name, _prev_visit + 1);
+		var _prefix = _screen_name + "::";
+		var _keys = variable_struct_get_names(_ui_impressions_sent);
+		for (var _i = 0; _i < array_length(_keys); _i++) {
+			var _k = _keys[_i];
+			if (string_pos(_prefix, _k) == 1) {
+				variable_struct_remove(_ui_impressions_sent, _k);
+			}
+		}
+	},
+
+	/// @desc Clear the active UI screen context.
+	exit_ui_screen: function(_screen_name = "") {
+		if (_screen_name == "" || _current_ui_screen == _screen_name) {
+			_current_ui_screen = "";
+		}
+	},
+
+	/// @desc Track an element-relative UI interaction using normalized (u, v) coordinates.
+	/// (0,0)=top-left, (0.5,0.5)=center, (1,1)=bottom-right; values outside [0..1] indicate near-misses.
+	track_ui: function(_element_id, _opts = {}) {
+		if (!initialized) init();
+		if (_disabled || !is_string(_element_id) || _element_id == "") return false;
+		if (!is_struct(_opts)) _opts = {};
+
+		var _screen = "";
+		if (variable_struct_exists(_opts, "ui_screen") && is_string(_opts.ui_screen) && _opts.ui_screen != "") {
+			_screen = _opts.ui_screen;
+		} else if (variable_struct_exists(_opts, "screen_name") && is_string(_opts.screen_name) && _opts.screen_name != "") {
+			_screen = _opts.screen_name;
+		} else if (_current_ui_screen != "") {
+			_screen = _current_ui_screen;
+		} else if (room_exists(room)) {
+			_screen = room_get_name(room);
+		} else {
+			_screen = "Default";
+		}
+
+		var _has_rect = (
+			variable_struct_exists(_opts, "width") &&
+			variable_struct_exists(_opts, "height") &&
+			_opts.width > 0 && _opts.height > 0
+		);
+		var _rx = variable_struct_exists(_opts, "left") ? _opts.left : (variable_struct_exists(_opts, "rx") ? _opts.rx : 0);
+		var _ry = variable_struct_exists(_opts, "top") ? _opts.top : (variable_struct_exists(_opts, "ry") ? _opts.ry : 0);
+		var _rw = _has_rect ? _opts.width : 0;
+		var _rh = _has_rect ? _opts.height : 0;
+
+		var _has_uv = (variable_struct_exists(_opts, "u") && variable_struct_exists(_opts, "v"));
+		var _u = _has_uv ? _opts.u : 0.5;
+		var _v = _has_uv ? _opts.v : 0.5;
+		var _has_offset = false;
+		var _off_x = 0;
+		var _off_y = 0;
+
+		if (_has_rect && variable_struct_exists(_opts, "x") && variable_struct_exists(_opts, "y")) {
+			_off_x = _opts.x - _rx;
+			_off_y = _opts.y - _ry;
+			_has_offset = true;
+			if (!_has_uv) {
+				_u = _off_x / _rw;
+				_v = _off_y / _rh;
+				_has_uv = true;
+			}
+		}
+
+		if (_has_uv) {
+			_u = clamp(round(_u * 10000) / 10000, -1.5, 2.5);
+			_v = clamp(round(_v * 10000) / 10000, -1.5, 2.5);
+		}
+
+		var _inside = (!_has_uv) || (_u >= 0 && _u <= 1 && _v >= 0 && _v <= 1);
+		var _interaction = variable_struct_exists(_opts, "interaction") ? string_lower(string(_opts.interaction)) : (_inside ? "click" : "miss");
+		var _hit = variable_struct_exists(_opts, "hit") ? bool(_opts.hit) : (_interaction != "miss" && _inside);
+		if (_interaction == "miss") _hit = false;
+
+		// Automatic rage-click detection (3+ hits within 800ms)
+		var _click_count = 0;
+		if (_hit && (_interaction == "click" || _interaction == "tap")) {
+			var _now_ms = current_time;
+			var _hkey = _screen + "::" + _element_id;
+			var _kept = [];
+			if (variable_struct_exists(_ui_click_history, _hkey)) {
+				var _prev = variable_struct_get(_ui_click_history, _hkey);
+				for (var _ti = 0; _ti < array_length(_prev); _ti++) {
+					if (_now_ms - _prev[_ti] <= 800) {
+						array_push(_kept, _prev[_ti]);
+					}
+				}
+			}
+			array_push(_kept, _now_ms);
+			variable_struct_set(_ui_click_history, _hkey, _kept);
+			if (array_length(_kept) >= 3) {
+				_interaction = "rage_click";
+				_click_count = array_length(_kept);
+			}
+		}
+
+		var _input_type = "";
+		if (variable_struct_exists(_opts, "input_type") && is_string(_opts.input_type) && _opts.input_type != "") {
+			_input_type = string_lower(_opts.input_type);
+		} else if (_interaction == "tap" || os_type == os_ios || os_type == os_android) {
+			_input_type = "touch";
+		} else {
+			_input_type = "mouse";
+		}
+
+		var _vp_w = variable_struct_exists(_opts, "viewport_w") ? _opts.viewport_w : display_get_gui_width();
+		var _vp_h = variable_struct_exists(_opts, "viewport_h") ? _opts.viewport_h : display_get_gui_height();
+
+		var _scene_payload = {
+			dimension: "ui",
+			ui_screen: _screen,
+			element_id: _element_id,
+			element_type: variable_struct_exists(_opts, "element_type") ? string(_opts.element_type) : "button",
+			interaction: _interaction,
+			input_type: _input_type,
+			hit: _hit
+		};
+
+		if (variable_struct_exists(_opts, "label") && is_string(_opts.label) && _opts.label != "") {
+			variable_struct_set(_scene_payload, "element_label", string_copy(_opts.label, 1, 64));
+		}
+		if (_has_uv) {
+			variable_struct_set(_scene_payload, "u", _u);
+			variable_struct_set(_scene_payload, "v", _v);
+		}
+		if (_has_offset) {
+			variable_struct_set(_scene_payload, "offset_x", round(_off_x * 10) / 10);
+			variable_struct_set(_scene_payload, "offset_y", round(_off_y * 10) / 10);
+		}
+		if (_has_rect) {
+			variable_struct_set(_scene_payload, "element_w", round(_rw * 10) / 10);
+			variable_struct_set(_scene_payload, "element_h", round(_rh * 10) / 10);
+			if (_vp_w > 0 && _vp_h > 0) {
+				variable_struct_set(_scene_payload, "element_rect", {
+					x: round((_rx / _vp_w) * 10000) / 10000,
+					y: round((_ry / _vp_h) * 10000) / 10000,
+					w: round((_rw / _vp_w) * 10000) / 10000,
+					h: round((_rh / _vp_h) * 10000) / 10000,
+					normalized: true
+				});
+			}
+		}
+		if (_vp_w > 0) variable_struct_set(_scene_payload, "viewport_w", round(_vp_w));
+		if (_vp_h > 0) variable_struct_set(_scene_payload, "viewport_h", round(_vp_h));
+		if (variable_struct_exists(_opts, "hover_ms")) {
+			variable_struct_set(_scene_payload, "hover_ms", max(0, round(_opts.hover_ms)));
+		}
+		if (_click_count > 0) {
+			variable_struct_set(_scene_payload, "click_count", _click_count);
+		}
+		if (variable_struct_exists(_opts, "outcome")) {
+			variable_struct_set(_scene_payload, "outcome", string(_opts.outcome));
+		}
+		if (variable_struct_exists(_opts, "visit")) {
+			variable_struct_set(_scene_payload, "visit", round(_opts.visit));
+		}
+
+		send_event("gameplay", {
+			action: "ui_" + _interaction,
+			scene_name: _screen,
+			scenelytics: _scene_payload
+		});
+		return true;
+	},
+
+	/// @desc Shorthand for Draw GUI / custom rectangle buttons. Computes normalized (u, v) from pointer + rect.
+	track_ui_rect: function(_element_id, _px, _py, _left, _top, _w, _h, _interaction = "click", _opts = {}) {
+		if (!is_struct(_opts)) _opts = {};
+		variable_struct_set(_opts, "x", _px);
+		variable_struct_set(_opts, "y", _py);
+		variable_struct_set(_opts, "left", _left);
+		variable_struct_set(_opts, "top", _top);
+		variable_struct_set(_opts, "width", _w);
+		variable_struct_set(_opts, "height", _h);
+		variable_struct_set(_opts, "interaction", _interaction);
+		return track_ui(_element_id, _opts);
+	},
+
+	/// @desc Shorthand for room/object button instances using their bbox bounds.
+	track_ui_instance: function(_inst, _element_id = "", _interaction = "click", _opts = {}) {
+		if (!instance_exists(_inst)) return false;
+		if (!is_struct(_opts)) _opts = {};
+		var _id = (_element_id != "") ? _element_id : object_get_name(_inst.object_index);
+		var _left = _inst.bbox_left;
+		var _top = _inst.bbox_top;
+		var _w = max(1, _inst.bbox_right - _inst.bbox_left);
+		var _h = max(1, _inst.bbox_bottom - _inst.bbox_top);
+		var _use_gui = (variable_struct_exists(_opts, "gui") && _opts.gui);
+		var _px = _use_gui ? device_mouse_x_to_gui(0) : mouse_x;
+		var _py = _use_gui ? device_mouse_y_to_gui(0) : mouse_y;
+		if (_use_gui) {
+			variable_struct_set(_opts, "viewport_w", display_get_gui_width());
+			variable_struct_set(_opts, "viewport_h", display_get_gui_height());
+		} else {
+			variable_struct_set(_opts, "viewport_w", room_width);
+			variable_struct_set(_opts, "viewport_h", room_height);
+		}
+		return track_ui_rect(_id, _px, _py, _left, _top, _w, _h, _interaction, _opts);
+	},
+
+	/// @desc Record a deduplicated UI element impression (once per screen visit) for CTR & underutilization analysis.
+	track_ui_impression: function(_element_id, _opts = {}) {
+		if (!is_string(_element_id) || _element_id == "") return false;
+		if (!is_struct(_opts)) _opts = {};
+		var _screen = variable_struct_exists(_opts, "ui_screen") && _opts.ui_screen != ""
+			? _opts.ui_screen
+			: (_current_ui_screen != "" ? _current_ui_screen : (room_exists(room) ? room_get_name(room) : "Default"));
+		var _key = _screen + "::" + _element_id;
+		var _force = variable_struct_exists(_opts, "force") && _opts.force;
+		if (!_force && variable_struct_exists(_ui_impressions_sent, _key)) return false;
+		variable_struct_set(_ui_impressions_sent, _key, true);
+		variable_struct_set(_opts, "ui_screen", _screen);
+		variable_struct_set(_opts, "interaction", "impression");
+		variable_struct_set(_opts, "hit", true);
+		var _visit = variable_struct_exists(_ui_screen_visits, _screen) ? variable_struct_get(_ui_screen_visits, _screen) : 1;
+		variable_struct_set(_opts, "visit", _visit);
+		return track_ui(_element_id, _opts);
+	},
+
+	/// @desc Detect a near-miss click/tap just outside the nearest button rect in `_buttons_array`.
+	/// Each item should be a struct `{ id, left, top, width, height }`.
+	track_ui_miss: function(_screen_name, _px, _py, _buttons_array, _max_margin = 0.5, _input_type = "") {
+		if (!is_array(_buttons_array)) return false;
+		var _best = undefined;
+		var _best_dist = 999999;
+		for (var _i = 0; _i < array_length(_buttons_array); _i++) {
+			var _b = _buttons_array[_i];
+			if (!is_struct(_b) || _b.width <= 0 || _b.height <= 0) continue;
+			var _dx = 0;
+			if (_px < _b.left) _dx = _b.left - _px;
+			else if (_px > _b.left + _b.width) _dx = _px - (_b.left + _b.width);
+			var _dy = 0;
+			if (_py < _b.top) _dy = _b.top - _py;
+			else if (_py > _b.top + _b.height) _dy = _py - (_b.top + _b.height);
+			if (_dx == 0 && _dy == 0) return false;
+			var _nx = _dx / _b.width;
+			var _ny = _dy / _b.height;
+			if (_nx <= _max_margin && _ny <= _max_margin) {
+				var _d = sqrt(_nx * _nx + _ny * _ny);
+				if (_d < _best_dist) {
+					_best_dist = _d;
+					_best = _b;
+				}
+			}
+		}
+		if (!is_undefined(_best)) {
+			var _opts = { ui_screen: _screen_name, hit: false };
+			if (_input_type != "") variable_struct_set(_opts, "input_type", _input_type);
+			return track_ui_rect(_best.id, _px, _py, _best.left, _best.top, _best.width, _best.height, "miss", _opts);
+		}
+		return false;
+	},
+
 	/// @desc Record an unhandled exception to logludo_crash.json (usable inside custom exception_unhandled_handler callbacks).
 	handle_exception: function(_ex, _show_dialog = undefined) {
 		var _scene_name = room_exists(room) ? room_get_name(room) : "unknown";
@@ -1554,5 +1821,494 @@ var _logludo_save = time_source_create(time_source_global, 5, time_source_units_
 	}
 }, [], -1);
 time_source_start(_logludo_save);
+
+#endregion
+
+#region PLAYLYTICS IN-GAME PLAYTESTER OVERLAY
+
+global.logludo_playlytics = {
+	enabled: false,
+	dashboard_url: "https://dash.logludo.com",
+	token: "",
+	tester_name: "Playtester",
+	tester_email: "",
+	button_position: "bottom-right", // top-left, top-center, top-right, middle-left, middle-right, bottom-left, bottom-center, bottom-right
+	hotkey: vk_f8,
+	hotkey_label: "F8",
+	prompt_on_exit: true,
+	video_path: "",
+	on_pause: undefined,
+	on_resume: undefined,
+
+	session_id: "",
+	upload_url: "",
+	fallback_upload_url: "",
+	start_req_id: -1,
+	upload_req_id: -1,
+	complete_req_id: -1,
+	started_at_ms: 0,
+	current_scene: "",
+	scene_timeline: [],
+	events: [],
+
+	mode: "button", // "button" | "feedback" | "finish" | "done"
+	freeze_surf: -1,
+	strokes: [],
+	is_drawing: false,
+	active_color_hex: "#ef4444",
+	active_color: c_red,
+	comment_text: "",
+	final_feedback: "",
+	rating: 0,
+	status_text: "",
+	pending_video_bytes: 0,
+	pending_video_uploaded: false
+};
+
+function logludo_enable_playlytics(_opts = {}) {
+	var _p = global.logludo_playlytics;
+	_p.enabled = true;
+	if (variable_struct_exists(_opts, "dashboard_url")) _p.dashboard_url = string_trim_end(string(_opts.dashboard_url), ["/"]);
+	if (variable_struct_exists(_opts, "token")) _p.token = string(_opts.token);
+	if (variable_struct_exists(_opts, "tester_name")) _p.tester_name = string(_opts.tester_name);
+	if (variable_struct_exists(_opts, "tester_email")) _p.tester_email = string(_opts.tester_email);
+	if (variable_struct_exists(_opts, "button_position")) _p.button_position = string(_opts.button_position);
+	if (variable_struct_exists(_opts, "hotkey")) _p.hotkey = _opts.hotkey;
+	if (variable_struct_exists(_opts, "hotkey_label")) _p.hotkey_label = string(_opts.hotkey_label);
+	if (variable_struct_exists(_opts, "prompt_on_exit")) _p.prompt_on_exit = bool(_opts.prompt_on_exit);
+	if (variable_struct_exists(_opts, "video_path")) _p.video_path = string(_opts.video_path);
+	if (variable_struct_exists(_opts, "on_pause")) _p.on_pause = _opts.on_pause;
+	if (variable_struct_exists(_opts, "on_resume")) _p.on_resume = _opts.on_resume;
+
+	_p.started_at_ms = current_time;
+	_p.current_scene = room_exists(room) ? room_get_name(room) : "main";
+	_p.scene_timeline = [{ scene: _p.current_scene, startMs: 0, endMs: 0 }];
+	_p.events = [];
+	_p.mode = "button";
+
+	var _body = {
+		gameId: LOGLUDO.game_id,
+		sdkSessionId: LOGLUDO.session_id,
+		testerName: _p.tester_name,
+		platform: "gamemaker",
+		gameVersion: LOGLUDO.game_version
+	};
+	if (_p.token != "") _body.token = _p.token;
+	if (_p.tester_email != "") _body.testerEmail = _p.tester_email;
+
+	var _hdr = ds_map_create();
+	ds_map_add(_hdr, "Content-Type", "application/json");
+	_p.start_req_id = http_request(_p.dashboard_url + "/api/playlytics/sessions", "POST", _hdr, json_stringify(_body));
+	ds_map_destroy(_hdr);
+}
+
+function logludo_playlytics_attach_video(_filepath) {
+	global.logludo_playlytics.video_path = string(_filepath);
+}
+
+function logludo_playlytics_record_scene(_scene_name) {
+	var _p = global.logludo_playlytics;
+	if (!_p.enabled || _scene_name == "" || _scene_name == _p.current_scene) return;
+	var _t = max(0, current_time - _p.started_at_ms);
+	var _len = array_length(_p.scene_timeline);
+	if (_len > 0) _p.scene_timeline[_len - 1].endMs = _t;
+	_p.current_scene = _scene_name;
+	array_push(_p.scene_timeline, { scene: _scene_name, startMs: _t, endMs: _t });
+}
+
+function logludo_playlytics_record_event(_name, _category = "gameplay", _detail = "") {
+	var _p = global.logludo_playlytics;
+	if (!_p.enabled || array_length(_p.events) >= 600) return;
+	array_push(_p.events, {
+		tMs: max(0, current_time - _p.started_at_ms),
+		name: string_copy(string(_name), 1, 120),
+		category: string_copy(string(_category), 1, 40),
+		detail: string_copy(string(_detail), 1, 200)
+	});
+}
+
+function logludo_open_playlytics_feedback() {
+	var _p = global.logludo_playlytics;
+	if (!_p.enabled || _p.mode == "feedback" || _p.mode == "done") return;
+
+	if (surface_exists(_p.freeze_surf)) surface_free(_p.freeze_surf);
+	if (surface_exists(application_surface)) {
+		var _sw = surface_get_width(application_surface);
+		var _sh = surface_get_height(application_surface);
+		_p.freeze_surf = surface_create(_sw, _sh);
+		surface_set_target(_p.freeze_surf);
+		draw_clear_alpha(c_black, 1);
+		draw_surface(application_surface, 0, 0);
+		surface_reset_target();
+	}
+
+	_p.strokes = [];
+	_p.is_drawing = false;
+	_p.comment_text = "";
+	keyboard_string = "";
+	_p.mode = "feedback";
+	if (is_callable(_p.on_pause)) _p.on_pause();
+}
+
+function logludo_finish_playtest() {
+	var _p = global.logludo_playlytics;
+	if (!_p.enabled || _p.mode == "done") return;
+	_p.final_feedback = "";
+	_p.rating = 0;
+	_p.status_text = "";
+	keyboard_string = "";
+	_p.mode = "finish";
+	if (is_callable(_p.on_pause)) _p.on_pause();
+}
+
+function _logludo_playlytics_close() {
+	var _p = global.logludo_playlytics;
+	_p.mode = "button";
+	if (is_callable(_p.on_resume)) _p.on_resume();
+}
+
+function _logludo_playlytics_btn_rect(_gw, _gh) {
+	var _bw = 160;
+	var _bh = 38;
+	var _pad = 16;
+	var _pos = global.logludo_playlytics.button_position;
+	var _bx = _gw - _bw - _pad;
+	var _by = _gh - _bh - _pad;
+	switch (_pos) {
+		case "top-left": _bx = _pad; _by = _pad; break;
+		case "top-center": _bx = (_gw - _bw) * 0.5; _by = _pad; break;
+		case "top-right": _bx = _gw - _bw - _pad; _by = _pad; break;
+		case "middle-left": _bx = _pad; _by = (_gh - _bh) * 0.5; break;
+		case "middle-right": _bx = _gw - _bw - _pad; _by = (_gh - _bh) * 0.5; break;
+		case "bottom-left": _bx = _pad; _by = _gh - _bh - _pad; break;
+		case "bottom-center": _bx = (_gw - _bw) * 0.5; _by = _gh - _bh - _pad; break;
+		default: _bx = _gw - _bw - _pad; _by = _gh - _bh - _pad; break;
+	}
+	return [_bx, _by, _bx + _bw, _by + _bh];
+}
+
+function _logludo_playlytics_submit_annotation() {
+	var _p = global.logludo_playlytics;
+	var _txt = string_trim(_p.comment_text);
+	if (_txt == "" || _p.session_id == "") {
+		_logludo_playlytics_close();
+		return;
+	}
+	var _ts = max(0, current_time - _p.started_at_ms);
+	logludo_playlytics_record_event("Playtester Comment", "comment", _txt);
+
+	var _data_url = "";
+	if (surface_exists(_p.freeze_surf)) {
+		var _tmp = "playlytics_frame.png";
+		surface_save(_p.freeze_surf, _tmp);
+		if (file_exists(_tmp)) {
+			var _buf = buffer_load(_tmp);
+			if (_buf != -1) {
+				_data_url = "data:image/png;base64," + buffer_base64_encode(_buf, 0, buffer_get_size(_buf));
+				buffer_delete(_buf);
+			}
+			file_delete(_tmp);
+		}
+	}
+
+	var _payload = {
+		timestampMs: _ts,
+		sceneName: _p.current_scene,
+		comment: _txt,
+		drawings: _p.strokes
+	};
+	if (_data_url != "") _payload.screenshotDataUrl = _data_url;
+
+	var _hdr = ds_map_create();
+	ds_map_add(_hdr, "Content-Type", "application/json");
+	http_request(_p.dashboard_url + "/api/playlytics/sessions/" + _p.session_id + "/annotations", "POST", _hdr, json_stringify(_payload));
+	ds_map_destroy(_hdr);
+	_logludo_playlytics_close();
+}
+
+function _logludo_playlytics_send_complete() {
+	var _p = global.logludo_playlytics;
+	var _dur = max(0, current_time - _p.started_at_ms);
+	var _len = array_length(_p.scene_timeline);
+	if (_len > 0) _p.scene_timeline[_len - 1].endMs = _dur;
+	if (_p.session_id == "") { _p.mode = "done"; return; }
+
+	var _body = {
+		finalFeedback: string_trim(_p.final_feedback),
+		durationMs: _dur,
+		videoSizeBytes: _p.pending_video_bytes,
+		videoUploaded: _p.pending_video_uploaded,
+		sceneTimeline: _p.scene_timeline,
+		events: _p.events
+	};
+	if (_p.rating >= 1 && _p.rating <= 5) _body.rating = _p.rating;
+
+	var _hdr = ds_map_create();
+	ds_map_add(_hdr, "Content-Type", "application/json");
+	_p.complete_req_id = http_request(_p.dashboard_url + "/api/playlytics/sessions/" + _p.session_id + "/complete", "POST", _hdr, json_stringify(_body));
+	ds_map_destroy(_hdr);
+}
+
+function _logludo_playlytics_submit_finish() {
+	var _p = global.logludo_playlytics;
+	_p.pending_video_bytes = 0;
+	_p.pending_video_uploaded = false;
+	_p.status_text = "Uploading playtest...";
+
+	if (_p.video_path != "" && file_exists(_p.video_path) && _p.fallback_upload_url != "") {
+		var _vbuf = buffer_load(_p.video_path);
+		if (_vbuf != -1) {
+			_p.pending_video_bytes = buffer_get_size(_vbuf);
+			var _hdr = ds_map_create();
+			ds_map_add(_hdr, "Content-Type", "video/webm");
+			_p.upload_req_id = http_request(_p.dashboard_url + _p.fallback_upload_url, "PUT", _hdr, _vbuf);
+			ds_map_destroy(_hdr);
+			buffer_delete(_vbuf);
+			return;
+		}
+	}
+	_logludo_playlytics_send_complete();
+}
+
+function logludo_playlytics_step() {
+	var _p = global.logludo_playlytics;
+	var _gw = display_get_gui_width();
+	var _gh = display_get_gui_height();
+	var _mx = device_mouse_x_to_gui(0);
+	var _my = device_mouse_y_to_gui(0);
+
+	if (_p.mode == "button") {
+		if (keyboard_check_pressed(_p.hotkey)) {
+			logludo_open_playlytics_feedback();
+			return;
+		}
+		var _br = _logludo_playlytics_btn_rect(_gw, _gh);
+		if (mouse_check_button_pressed(mb_left) && point_in_rectangle(_mx, _my, _br[0], _br[1], _br[2], _br[3])) {
+			logludo_open_playlytics_feedback();
+		}
+		return;
+	}
+
+	if (_p.mode == "feedback") {
+		if (keyboard_check_pressed(vk_escape)) { _logludo_playlytics_close(); return; }
+		_p.comment_text = keyboard_string;
+
+		var _mw = min(780, _gw - 40);
+		var _mh = min(560, _gh - 40);
+		var _x1 = (_gw - _mw) * 0.5;
+		var _y1 = (_gh - _mh) * 0.5;
+		var _ix1 = _x1 + 16;
+		var _iy1 = _y1 + 48;
+		var _ix2 = _x1 + _mw - 16;
+		var _iy2 = _y1 + _mh - 170;
+
+		if (mouse_check_button_pressed(mb_left) && point_in_rectangle(_mx, _my, _ix1, _iy1, _ix2, _iy2)) {
+			_p.is_drawing = true;
+			var _nx = clamp((_mx - _ix1) / max(1, _ix2 - _ix1), 0, 1);
+			var _ny = clamp((_my - _iy1) / max(1, _iy2 - _iy1), 0, 1);
+			array_push(_p.strokes, { color: _p.active_color_hex, width: 4, points: [{ x: _nx, y: _ny }] });
+		} else if (_p.is_drawing && mouse_check_button(mb_left)) {
+			var _sl = array_length(_p.strokes);
+			if (_sl > 0 && array_length(_p.strokes[_sl - 1].points) < 400) {
+				var _nx2 = clamp((_mx - _ix1) / max(1, _ix2 - _ix1), 0, 1);
+				var _ny2 = clamp((_my - _iy1) / max(1, _iy2 - _iy1), 0, 1);
+				array_push(_p.strokes[_sl - 1].points, { x: _nx2, y: _ny2 });
+			}
+		} else if (mouse_check_button_released(mb_left)) {
+			_p.is_drawing = false;
+		}
+
+		// Clear button & action buttons
+		if (mouse_check_button_pressed(mb_left)) {
+			// Swatches
+			var _cols = [["#ef4444", c_red], ["#f59e0b", c_orange], ["#10b981", c_lime], ["#38bdf8", c_aqua]];
+			for (var _ci = 0; _ci < 4; _ci++) {
+				var _sx = _ix1 + _ci * 34;
+				if (point_in_rectangle(_mx, _my, _sx, _iy2 + 10, _sx + 26, _iy2 + 34)) {
+					_p.active_color_hex = _cols[_ci][0];
+					_p.active_color = _cols[_ci][1];
+				}
+			}
+			// Clear
+			if (point_in_rectangle(_mx, _my, _ix2 - 110, _iy2 + 10, _ix2, _iy2 + 34)) _p.strokes = [];
+			// Resume top-right
+			if (point_in_rectangle(_mx, _my, _ix2 - 105, _y1 + 10, _ix2, _y1 + 36)) _logludo_playlytics_close();
+			// End Playtest
+			if (point_in_rectangle(_mx, _my, _ix1, _y1 + _mh - 46, _ix1 + 165, _y1 + _mh - 14)) logludo_finish_playtest();
+			// Save Note
+			if (point_in_rectangle(_mx, _my, _ix2 - 170, _y1 + _mh - 46, _ix2, _y1 + _mh - 14)) _logludo_playlytics_submit_annotation();
+		}
+		return;
+	}
+
+	if (_p.mode == "finish") {
+		if (keyboard_check_pressed(vk_escape)) { _logludo_playlytics_close(); return; }
+		_p.final_feedback = keyboard_string;
+		if (mouse_check_button_pressed(mb_left)) {
+			var _fw = min(520, _gw - 40);
+			var _fh = 280;
+			var _fx1 = (_gw - _fw) * 0.5;
+			var _fy1 = (_gh - _fh) * 0.5;
+			for (var _sn = 1; _sn <= 5; _sn++) {
+				var _rx = _fx1 + 20 + (_sn - 1) * 48;
+				if (point_in_rectangle(_mx, _my, _rx, _fy1 + 48, _rx + 42, _fy1 + 76)) _p.rating = _sn;
+			}
+			if (point_in_rectangle(_mx, _my, _fx1 + 20, _fy1 + _fh - 46, _fx1 + 140, _fy1 + _fh - 14)) _logludo_playlytics_close();
+			if (point_in_rectangle(_mx, _my, _fx1 + _fw - 170, _fy1 + _fh - 46, _fx1 + _fw - 20, _fy1 + _fh - 14)) _logludo_playlytics_submit_finish();
+		}
+	}
+}
+
+function logludo_playlytics_draw_gui() {
+	var _p = global.logludo_playlytics;
+	if (_p.mode == "done") return;
+	var _gw = display_get_gui_width();
+	var _gh = display_get_gui_height();
+
+	if (_p.mode == "button") {
+		var _br = _logludo_playlytics_btn_rect(_gw, _gh);
+		draw_set_color(make_color_rgb(4, 59, 45));
+		draw_roundrect(_br[0], _br[1], _br[2], _br[3], false);
+		draw_set_color(make_color_rgb(16, 185, 129));
+		draw_roundrect(_br[0], _br[1], _br[2], _br[3], true);
+		draw_set_color(c_red);
+		draw_circle(_br[0] + 16, (_br[1] + _br[3]) * 0.5, 4, false);
+		draw_set_color(c_white);
+		draw_text(_br[0] + 28, _br[1] + 10, "Feedback (" + _p.hotkey_label + ")");
+		return;
+	}
+
+	draw_set_alpha(0.88);
+	draw_set_color(make_color_rgb(1, 20, 15));
+	draw_rectangle(0, 0, _gw, _gh, false);
+	draw_set_alpha(1);
+
+	if (_p.mode == "feedback") {
+		var _mw = min(780, _gw - 40);
+		var _mh = min(560, _gh - 40);
+		var _x1 = (_gw - _mw) * 0.5;
+		var _y1 = (_gh - _mh) * 0.5;
+		var _ix1 = _x1 + 16;
+		var _iy1 = _y1 + 48;
+		var _ix2 = _x1 + _mw - 16;
+		var _iy2 = _y1 + _mh - 170;
+
+		draw_set_color(make_color_rgb(4, 59, 45));
+		draw_roundrect(_x1, _y1, _x1 + _mw, _y1 + _mh, false);
+		draw_set_color(c_white);
+		draw_text(_ix1, _y1 + 14, "Game Paused - Circle & Annotate");
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_ix2 - 105, _y1 + 10, _ix2, _y1 + 36, false);
+		draw_set_color(c_white);
+		draw_text(_ix2 - 96, _y1 + 15, "Resume");
+
+		if (surface_exists(_p.freeze_surf)) {
+			draw_surface_stretched(_p.freeze_surf, _ix1, _iy1, _ix2 - _ix1, _iy2 - _iy1);
+		}
+		for (var _i = 0; _i < array_length(_p.strokes); _i++) {
+			var _st = _p.strokes[_i];
+			var _sc = c_red;
+			if (_st.color == "#f59e0b") _sc = c_orange;
+			else if (_st.color == "#10b981") _sc = c_lime;
+			else if (_st.color == "#38bdf8") _sc = c_aqua;
+			draw_set_color(_sc);
+			for (var _j = 1; _j < array_length(_st.points); _j++) {
+				var _a = _st.points[_j - 1];
+				var _b = _st.points[_j];
+				draw_line_width(
+					_ix1 + _a.x * (_ix2 - _ix1), _iy1 + _a.y * (_iy2 - _iy1),
+					_ix1 + _b.x * (_ix2 - _ix1), _iy1 + _b.y * (_iy2 - _iy1),
+					4
+				);
+			}
+		}
+
+		// Swatches & clear
+		var _scols = [c_red, c_orange, c_lime, c_aqua];
+		for (var _ci = 0; _ci < 4; _ci++) {
+			draw_set_color(_scols[_ci]);
+			draw_rectangle(_ix1 + _ci * 34, _iy2 + 10, _ix1 + _ci * 34 + 26, _iy2 + 34, false);
+		}
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_ix2 - 110, _iy2 + 10, _ix2, _iy2 + 34, false);
+		draw_set_color(c_white);
+		draw_text(_ix2 - 96, _iy2 + 14, "Clear");
+
+		// Comment input box
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_ix1, _iy2 + 44, _ix2, _y1 + _mh - 56, false);
+		draw_set_color(c_white);
+		draw_text_ext(_ix1 + 10, _iy2 + 52, _p.comment_text == "" ? "Type your feedback here..." : _p.comment_text, 18, (_ix2 - _ix1) - 20);
+
+		// Bottom buttons
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_ix1, _y1 + _mh - 46, _ix1 + 165, _y1 + _mh - 14, false);
+		draw_set_color(c_white);
+		draw_text(_ix1 + 12, _y1 + _mh - 38, "End Playtest");
+
+		draw_set_color(make_color_rgb(16, 185, 129));
+		draw_rectangle(_ix2 - 170, _y1 + _mh - 46, _ix2, _y1 + _mh - 14, false);
+		draw_set_color(c_black);
+		draw_text(_ix2 - 154, _y1 + _mh - 38, "Save Note & Resume");
+	} else if (_p.mode == "finish") {
+		var _fw = min(520, _gw - 40);
+		var _fh = 280;
+		var _fx1 = (_gw - _fw) * 0.5;
+		var _fy1 = (_gh - _fh) * 0.5;
+
+		draw_set_color(make_color_rgb(4, 59, 45));
+		draw_roundrect(_fx1, _fy1, _fx1 + _fw, _fy1 + _fh, false);
+		draw_set_color(c_white);
+		draw_text(_fx1 + 20, _fy1 + 16, "Finish Playtest & Final Feedback");
+		for (var _sn = 1; _sn <= 5; _sn++) {
+			var _rx = _fx1 + 20 + (_sn - 1) * 48;
+			draw_set_color(_p.rating >= _sn ? c_orange : c_dkgray);
+			draw_rectangle(_rx, _fy1 + 48, _rx + 42, _fy1 + 76, false);
+			draw_set_color(c_white);
+			draw_text(_rx + 12, _fy1 + 54, string(_sn));
+		}
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_fx1 + 20, _fy1 + 88, _fx1 + _fw - 20, _fy1 + _fh - 66, false);
+		draw_set_color(c_white);
+		draw_text_ext(_fx1 + 28, _fy1 + 96, _p.final_feedback == "" ? "Type final thoughts..." : _p.final_feedback, 18, _fw - 56);
+		if (_p.status_text != "") draw_text(_fx1 + 20, _fy1 + _fh - 62, _p.status_text);
+
+		draw_set_color(make_color_rgb(1, 20, 15));
+		draw_rectangle(_fx1 + 20, _fy1 + _fh - 46, _fx1 + 140, _fy1 + _fh - 14, false);
+		draw_set_color(c_white);
+		draw_text(_fx1 + 36, _fy1 + _fh - 38, "Keep Playing");
+
+		draw_set_color(make_color_rgb(16, 185, 129));
+		draw_rectangle(_fx1 + _fw - 170, _fy1 + _fh - 46, _fx1 + _fw - 20, _fy1 + _fh - 14, false);
+		draw_set_color(c_black);
+		draw_text(_fx1 + _fw - 150, _fy1 + _fh - 38, "Upload & Finish");
+	}
+}
+
+function logludo_playlytics_async_http(_req_id, _status, _http_status, _result_str) {
+	var _p = global.logludo_playlytics;
+	if (_req_id == _p.start_req_id) {
+		_p.start_req_id = -1;
+		if (_status == 0 && _http_status >= 200 && _http_status < 300 && _result_str != "") {
+			try {
+				var _d = json_parse(_result_str);
+				if (is_struct(_d) && variable_struct_exists(_d, "sessionId")) {
+					_p.session_id = string(_d.sessionId);
+					if (variable_struct_exists(_d, "uploadUrl") && is_string(_d.uploadUrl)) _p.upload_url = _d.uploadUrl;
+					if (variable_struct_exists(_d, "fallbackUploadUrl") && is_string(_d.fallbackUploadUrl)) _p.fallback_upload_url = _d.fallbackUploadUrl;
+				}
+			} catch (e) {}
+		}
+	} else if (_req_id == _p.upload_req_id) {
+		_p.upload_req_id = -1;
+		_p.pending_video_uploaded = (_status == 0 && _http_status >= 200 && _http_status < 300);
+		_logludo_playlytics_send_complete();
+	} else if (_req_id == _p.complete_req_id) {
+		_p.complete_req_id = -1;
+		_p.mode = "done";
+		if (surface_exists(_p.freeze_surf)) { surface_free(_p.freeze_surf); _p.freeze_surf = -1; }
+		if (is_callable(_p.on_resume)) _p.on_resume();
+	}
+}
 
 #endregion

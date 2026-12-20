@@ -19,4 +19,7 @@ if (variable_instance_exists(id, "auto_capture_mode") && auto_capture_mode) {
 
 if (variable_global_exists("logludo_sdk")) {
 	LOGLUDO._on_room_enter(id);
+	if (variable_global_exists("logludo_playlytics") && is_struct(global.logludo_playlytics) && global.logludo_playlytics.enabled && room_exists(room)) {
+		logludo_playlytics_record_scene(room_get_name(room));
+	}
 }

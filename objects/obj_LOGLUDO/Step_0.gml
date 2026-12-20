@@ -262,3 +262,8 @@ if (_paused && !was_paused) {
 	}
 }
 was_paused = _paused;
+
+// 5. PlayLytics In-Game Playtester Overlay Input
+if (variable_global_exists("logludo_playlytics") && is_struct(global.logludo_playlytics) && global.logludo_playlytics.enabled) {
+	logludo_playlytics_step();
+}

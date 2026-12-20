@@ -106,3 +106,7 @@ else if (variable_struct_exists(LOGLUDO, "config_request_id") && _id == LOGLUDO.
 	}
 	LOGLUDO.config_request_id = -1;
 }
+// PlayLytics Async HTTP Responses
+else if (variable_global_exists("logludo_playlytics") && is_struct(global.logludo_playlytics)) {
+	logludo_playlytics_async_http(_id, _async_status, _http_status, ds_map_exists(async_load, "result") ? string(async_load[? "result"]) : "");
+}
