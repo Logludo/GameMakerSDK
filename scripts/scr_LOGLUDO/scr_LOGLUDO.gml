@@ -1841,6 +1841,7 @@ global.logludo_playlytics = {
 	on_resume: undefined,
 
 	session_id: "",
+	pairing_code: "",
 	upload_url: "",
 	fallback_upload_url: "",
 	start_req_id: -1,
@@ -2166,6 +2167,14 @@ function logludo_playlytics_draw_gui() {
 	var _gh = display_get_gui_height();
 
 	if (_p.mode == "button") {
+		if (_p.pairing_code != "") {
+			draw_set_alpha(0.75);
+			draw_set_color(make_color_rgb(1, 20, 15));
+			draw_roundrect(10, 10, 74, 30, false);
+			draw_set_alpha(1);
+			draw_set_color(make_color_rgb(110, 231, 183));
+			draw_text(18, 13, "#" + _p.pairing_code);
+		}
 		var _br = _logludo_playlytics_btn_rect(_gw, _gh);
 		draw_set_color(make_color_rgb(4, 59, 45));
 		draw_roundrect(_br[0], _br[1], _br[2], _br[3], false);
@@ -2294,6 +2303,7 @@ function logludo_playlytics_async_http(_req_id, _status, _http_status, _result_s
 				var _d = json_parse(_result_str);
 				if (is_struct(_d) && variable_struct_exists(_d, "sessionId")) {
 					_p.session_id = string(_d.sessionId);
+					if (variable_struct_exists(_d, "pairingCode") && is_string(_d.pairingCode)) _p.pairing_code = _d.pairingCode;
 					if (variable_struct_exists(_d, "uploadUrl") && is_string(_d.uploadUrl)) _p.upload_url = _d.uploadUrl;
 					if (variable_struct_exists(_d, "fallbackUploadUrl") && is_string(_d.fallbackUploadUrl)) _p.fallback_upload_url = _d.fallbackUploadUrl;
 				}
