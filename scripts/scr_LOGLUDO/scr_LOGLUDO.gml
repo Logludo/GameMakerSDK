@@ -8,6 +8,7 @@
 global.logludo_settings = {
 	api_url: "https://api.logludo.com/v0",
 	game_ID: "__LOGLUDO_INJECT_GAME_ID_HERE__",
+	playtest_mode: false,
 	capture_crashes: true,
 	show_crash_dialog: undefined,
 	capture_hotkeys_enabled: true,
@@ -1888,11 +1889,11 @@ function logludo_enable_playlytics(_opts = {}) {
 	_p.mode = "button";
 
 	var _body = {
-		gameId: LOGLUDO.game_id,
+		gameId: global.logludo_settings.game_ID,
 		sdkSessionId: LOGLUDO.session_id,
 		testerName: _p.tester_name,
 		platform: "gamemaker",
-		gameVersion: LOGLUDO.game_version
+		gameVersion: GM_version
 	};
 	if (_p.token != "") _body.token = _p.token;
 	if (_p.tester_email != "") _body.testerEmail = _p.tester_email;

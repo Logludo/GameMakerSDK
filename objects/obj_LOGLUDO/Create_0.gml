@@ -175,3 +175,8 @@ if (LOGLUDO._flush_next_room_entry || LOGLUDO.auto_flush_on_room_entry) {
 	LOGLUDO._flush_next_room_entry = false;
 	LOGLUDO.flush_events(false);
 }
+
+// Auto-mount PlayLytics in-game feedback overlay for Playtest Exports
+if (LOGLUDO._get_setting("playtest_mode", false)) {
+	logludo_enable_playlytics();
+}
